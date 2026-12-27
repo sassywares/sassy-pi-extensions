@@ -43,7 +43,7 @@ Show context pressure and the active provider’s session allowance at a glance 
 | Phase | Goal | Status |
 |-------|------|--------|
 | P1 | Show compaction-aware context and mode in the responsive footer | In progress |
-| P2 | Show the active provider’s available session usage or balance | Pending |
+| P2 | Show the active provider’s available session usage or balance | In progress |
 
 ## Phases
 

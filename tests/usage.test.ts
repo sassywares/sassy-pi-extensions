@@ -38,6 +38,27 @@ test("footer keeps statuses and fits narrow widths", () => {
 });
 
 
+test("provider footer prioritizes windows, countdown and compact widths", () => {
+ const data = { getGitBranch: () => undefined, getExtensionStatuses: () => new Map() } as any;
+ let provider: import("../extensions/usage/footer.ts").ProviderUsage | undefined = {
+  shortTerm: { label: "5h", percent: 30, resetAt: Date.now() + 134 * 60000 },
+  weekly: { label: "week", percent: 90 },
+ };
+ const footer = createUsageFooter(ctx(), { fg: (_: string, s: string) => s } as any, data, () => ({ compaction: { enabled: false } }), () => "work", () => { throw Error("fallback"); }, () => provider);
+ const row = (width: number) => footer.render(width)[2];
+ expect(row(80)).toContain("5h ███░░░░░░░ 30% (2h14m)");
+ expect(row(80)).not.toContain("week");
+ expect(row(43)).toContain("5h ███░░░░░░░ 30%");
+ expect(row(43)).not.toContain("2h14m");
+ for (let width = 1; width <= 80; width++) expect(visibleWidth(row(width))).toBeLessThanOrEqual(width);
+ provider = { weekly: { label: "week", percent: 90 } };
+ expect(row(80)).toContain("week █████████░ 90%");
+ provider = { shortTerm: { label: "5h", percent: 30, resetAt: Date.now() - 1 }, balance: { amount: 12.5, currency: "USD" } };
+ expect(row(80)).toContain("12.5 USD");
+ provider = undefined;
+ expect(row(80)).not.toContain("USD");
+});
+
 test("lifecycle requests mode, redraws and restores native footer on failure", async () => {
  const events = new Map<string, Function>();
  const handlers = new Map<string, Function>();
@@ -71,4 +92,100 @@ test("lifecycle requests mode, redraws and restores native footer on failure", a
  handlers.get("session_shutdown")?.();
  events.get("usage:context")?.({ reply: (value: any) => { reply = value; } });
  expect(reply).toBeUndefined();
+});
+
+
+test("delayed Codex auth preserves fallback cache and rejects stale requests", async () => {
+ const handlers = new Map<string, Function>(), events = new Map<string, Function>();
+ let factory!: Function, release!: (value: any) => void, delayed = false, calls = 0;
+ const token = (id: string) => `x.${btoa(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: id } })).replace(/=/g, "")}.x`;
+ let key = token("one");
+ const previousFetch = globalThis.fetch;
+ const proxies = Object.keys(process.env).filter(k => /^(https?_proxy|all_proxy)$/i.test(k)).map(k => [k, process.env[k]] as const);
+ for (const [k] of proxies) delete process.env[k];
+ globalThis.fetch = (async () => { calls++; return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18000 } } })); }) as typeof fetch;
+ const pi = { on: (name: string, fn: Function) => handlers.set(name, fn), events: { on: (name: string, fn: Function) => events.set(name, fn), emit: () => {} }, getSettings: () => ({}) };
+ usageExtension(pi as any);
+ const model = { ...ctx().model, provider: "openai-codex", api: "openai-codex-responses", baseUrl: "https://chatgpt.com/backend-api" };
+ const context = { ...ctx(), model, mode: "tui", modelRegistry: { isUsingOAuth: () => true, getApiKeyAndHeaders: () => delayed ? new Promise(resolve => { release = resolve; }) : Promise.resolve({ ok: true, apiKey: key }) }, ui: { setFooter: (fn: Function) => { factory = fn; } } };
+ let footer: any;
+ try {
+  handlers.get("session_start")!({}, context);
+  footer = factory({ requestRender: () => {} }, { fg: (_: string, s: string) => s }, { getGitBranch: () => undefined, getExtensionStatuses: () => new Map(), onBranchChange: () => () => {} });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(calls).toBe(1);
+  expect(footer.render(80)[2]).toContain("25%");
+  delayed = true;
+  const request = handlers.get("before_provider_request")!({}, context);
+  expect(footer.render(80)[2]).toContain("25%");
+  release({ ok: true, apiKey: key }); await request;
+  handlers.get("after_provider_response")!({ status: 200, headers: {} }, context);
+  expect(footer.render(80)[2]).toContain("25%");
+  const changed = handlers.get("before_provider_request")!({}, context);
+  key = token("two"); release({ ok: true, apiKey: key }); await changed;
+  expect(footer.render(80)[2]).not.toContain("25%");
+  handlers.get("after_provider_response")!({ status: 200, headers: { "x-codex-primary-used-percent": "40", "x-codex-primary-window-minutes": "300" } }, context);
+  expect(footer.render(80)[2]).toContain("40%");
+  const stale = handlers.get("before_provider_request")!({}, context);
+  handlers.get("model_select")!({}, { ...context, model: { ...model, provider: "unsupported" } });
+  release({ ok: true, apiKey: key }); await stale;
+  handlers.get("after_provider_response")!({ status: 200, headers: {} }, context);
+  expect(footer.render(80)[2]).not.toContain("40%");
+ } finally {
+  footer?.dispose(); handlers.get("session_shutdown")!(); globalThis.fetch = previousFetch;
+  for (const [k, value] of proxies) if (value !== undefined) process.env[k] = value;
+ }
+});
+
+test("late responses remain ambiguous across model, turn and session cleanup", async () => {
+ const handlers = new Map<string, Function>();
+ let factory!: Function;
+ const pi = { on: (name: string, fn: Function) => handlers.set(name, fn), events: { on: () => {}, emit: () => {} }, getSettings: () => ({}) };
+ usageExtension(pi as any);
+ const model = { ...ctx().model, provider: "anthropic", baseUrl: "https://api.anthropic.com" };
+ const context = { ...ctx(), model, mode: "tui", modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fake" }) }, ui: { setFooter: (fn: Function) => { factory = fn; } } };
+ const makeFooter = () => factory({ requestRender: () => {} }, { fg: (_: string, s: string) => s }, { getGitBranch: () => undefined, getExtensionStatuses: () => new Map(), onBranchChange: () => () => {} });
+ const response = { status: 200, headers: { "anthropic-ratelimit-unified-5h-utilization": "0.3" } };
+ handlers.get("session_start")!({}, context);
+ let footer = makeFooter();
+ try {
+  for (const cleanup of ["model_select", "turn_end", "session_start"]) {
+   await handlers.get("before_provider_request")!({}, context);
+   handlers.get(cleanup)!({}, context);
+   if (cleanup === "session_start") { footer.dispose(); footer = makeFooter(); }
+   await handlers.get("before_provider_request")!({}, context);
+   handlers.get("after_provider_response")!(response, context);
+   expect(footer.render(80)[2]).not.toContain("5h");
+   handlers.get("after_provider_response")!(response, context);
+   expect(footer.render(80)[2]).not.toContain("5h");
+   await handlers.get("before_provider_request")!({}, context);
+   handlers.get("after_provider_response")!(response, context);
+   expect(footer.render(80)[2]).toContain("30%");
+   handlers.get("model_select")!({}, context);
+  }
+ } finally { footer.dispose(); handlers.get("session_shutdown")!(); }
+});
+
+test("passive HTTP headers redraw the active footer and switches clear usage", async () => {
+ const handlers = new Map<string, Function>(), events = new Map<string, Function>();
+ let factory!: Function, redraws = 0;
+ const pi = { on: (name: string, fn: Function) => handlers.set(name, fn), events: { on: (name: string, fn: Function) => events.set(name, fn), emit: () => {} }, getSettings: () => ({}) };
+ usageExtension(pi as any);
+ const model = { ...ctx().model, provider: "anthropic", baseUrl: "https://api.anthropic.com" };
+ const context = { ...ctx(), model, mode: "tui", modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fake" }) }, ui: { setFooter: (fn: Function) => { factory = fn; } } };
+ handlers.get("session_start")!({}, context); await Promise.resolve();
+ const footer = factory({ requestRender: () => { redraws++; } }, { fg: (_: string, s: string) => s }, { getGitBranch: () => undefined, getExtensionStatuses: () => new Map(), onBranchChange: () => () => {} });
+ await handlers.get("before_provider_request")!({}, context);
+ const response = { status: 200, headers: { "Anthropic-RateLimit-Unified-5h-Utilization": "0.3" } };
+ handlers.get("after_provider_response")!({ ...response, status: 429 }, context);
+ expect(footer.render(80)[2]).not.toContain("5h");
+ await handlers.get("before_provider_request")!({}, context);
+ const before = redraws; handlers.get("after_provider_response")!(response, context);
+ expect(redraws).toBeGreaterThan(before); expect(footer.render(80)[2]).toContain("5h ███░░░░░░░ 30%");
+ expect(visibleWidth(footer.render(15)[2])).toBeLessThanOrEqual(15);
+ await handlers.get("before_provider_request")!({}, context);
+ handlers.get("model_select")!({}, { ...context, model: { ...model, provider: "unsupported" } });
+ handlers.get("after_provider_response")!(response, context);
+ expect(footer.render(80)[2]).not.toContain("5h");
+ footer.dispose(); handlers.get("session_shutdown")!();
 });

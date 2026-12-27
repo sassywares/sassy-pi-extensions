@@ -1,6 +1,37 @@
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ExtensionContext, ReadonlyFooterDataProvider, Theme } from "@earendil-works/pi-coding-agent";
 import { contextUsage } from "./context.ts";
+import type { ProviderUsage as AcquiredUsage } from "./provider.ts";
+
+export interface ProviderUsage {
+ shortTerm?: ProviderUsageWindow;
+ weekly?: ProviderUsageWindow;
+ balance?: { amount: number; currency: string };
+}
+
+export interface ProviderUsageWindow {
+ label: string;
+ percent: number;
+ resetAt?: number; // Unix milliseconds
+}
+
+export type AllowanceData =
+ | { kind: "windows"; windows: { minutes: number; usedPercent: number; resetAt?: number }[] }
+ | { kind: "balance"; amount: number; currency: string };
+
+/** Copy only validated, live allowance fields; never expose acquisition identity. */
+export function allowanceData(value: AcquiredUsage | undefined, now = Date.now()): AllowanceData | undefined {
+ if (!value) return;
+ if (value.kind === "balance") {
+  if (!Number.isFinite(value.amount) || value.amount < 0 || !/^[A-Z]{3}$/.test(value.currency)) return;
+  return { kind: "balance", amount: value.amount, currency: value.currency };
+ }
+ const windows = (value.kind === "windows" ? value.windows : [value]).flatMap(window => {
+  if (!Number.isFinite(window.minutes) || window.minutes <= 0 || !Number.isFinite(window.usedPercent) || window.usedPercent < 0 || window.usedPercent > 100 || (window.resetAt !== undefined && (!Number.isFinite(window.resetAt) || window.resetAt <= now))) return [];
+  return [{ minutes: window.minutes, usedPercent: window.usedPercent, ...(window.resetAt === undefined ? {} : { resetAt: window.resetAt }) }];
+ });
+ return windows.length ? { kind: "windows", windows } : undefined;
+}
 
 function fit(text: string, width: number): string { return width > 0 ? truncateToWidth(text, width, "") : ""; }
 function clean(text: string): string { return stripTerminalSequences(text).replace(/[\x00-\x20\x7f]+/g, " ").trim(); }
@@ -13,7 +44,7 @@ function aligned(left: string, right: string, width: number): string {
  return left + " ".repeat(Math.max(0, width - visibleWidth(left) - rightWidth)) + right;
 }
 
-export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: ReadonlyFooterDataProvider, settings: () => unknown, mode: () => string | undefined, onError: () => void) {
+export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: ReadonlyFooterDataProvider, settings: () => unknown, mode: () => string | undefined, onError: () => void, providerUsage: () => ProviderUsage | undefined = () => undefined) {
  let failed = false;
  return {
   invalidate() {},
@@ -38,15 +69,36 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
     const value = percent == null ? "?" : `${Math.round(percent)}%`;
     const modeText = mode() ?? "";
     const available = Math.max(0, width - visibleWidth(modeText) - (modeText ? 1 : 0));
+    const provider = providerUsage();
+    const now = Date.now();
+    const validWindow = (window: ProviderUsageWindow | undefined) => window && Number.isFinite(window.percent) && (window.resetAt === undefined || (Number.isFinite(window.resetAt) && window.resetAt > now)) && clean(window.label) ? window : undefined;
+    const window = validWindow(provider?.shortTerm) ?? validWindow(provider?.weekly);
+    const balance = provider?.balance;
+    const providerValue = window ? `${clean(window.label)} ${Math.round(window.percent)}%` : balance && Number.isFinite(balance.amount) && clean(balance.currency) ? `${balance.amount} ${clean(balance.currency)}` : "";
+    const countdown = window?.resetAt === undefined ? "" : (() => {
+     const minutes = Math.ceil((window.resetAt - now) / 60000);
+     const hours = Math.floor(minutes / 60);
+     return ` (${hours ? `${hours}h` : ""}${minutes % 60 || !hours ? `${minutes % 60}m` : ""})`;
+    })();
+    const bar = (n: number, size: number) => {
+     const filled = Math.round(Math.max(0, Math.min(100, n)) / 100 * size);
+     return `${"█".repeat(filled)}${"░".repeat(size - filled)}`;
+    };
     let usageText = value;
-    if (percent != null) {
-     for (let size = 10; size >= 1; size--) {
-      const filled = Math.round(Math.max(0, Math.min(100, percent)) / 100 * size);
-      const candidate = `ctx ${"█".repeat(filled)}${"░".repeat(size - filled)} ${value}`;
-      if (visibleWidth(candidate) <= available) { usageText = candidate; break; }
-     }
+    function* candidates(): Generator<string> {
+    const build = (size: number, withCountdown: boolean) => {
+     const context = `ctx ${percent != null && size ? `${bar(percent, size)} ` : ""}${value}`;
+     const extra = window ? `${clean(window.label)} ${size ? `${bar(window.percent, size)} ` : ""}${Math.round(window.percent)}%` : providerValue;
+     return `${context}${extra ? ` · ${extra}${withCountdown ? countdown : ""}` : ""}`;
+    };
+     if (countdown) yield build(10, true);
+     for (let size = 10; size >= 0; size--) yield build(size, false);
+     if (providerValue) for (let size = 10; size >= 0; size--) yield `ctx ${percent != null && size ? `${bar(percent, size)} ` : ""}${value}`;
+     yield value;
     }
-    if (usageText === value && visibleWidth(`ctx ${value}`) <= available) usageText = `ctx ${value}`;
+    for (const candidate of candidates()) {
+     if (visibleWidth(candidate) <= available) { usageText = candidate; break; }
+    }
     const rows = [fit(location, width), aligned(stats, clean(model), width), aligned(usageText, modeText, width)].map(row => theme.fg("dim", row));
     const statuses = [...data.getExtensionStatuses().entries()].filter(([key]) => key !== "modes").sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => clean(value)).join(" ");
     if (statuses) rows.push(fit(statuses, width));

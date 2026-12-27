@@ -152,9 +152,11 @@ Writes do not fail quietly and they are not matched by pattern. `rm`, `sed -i`, 
 
 A backend is only trusted after it proves both halves of the contract: reads inside the working directory must succeed **and** a probe write there must fail. A backend that is installed but cannot enforce (for example bubblewrap on a distribution that blocks unprivileged user namespaces) is discarded, and ask mode continues without bash rather than falling back to a command allowlist. The working directory always wins over the temp allowance: if the project itself lives under the temp directory, temp writes are denied too and `/modes` reports `temp dir is read-only`.
 
-`/modes` shows the sandbox verdict. The shared usage footer shows location, session statistics and model, then context pressure and the current mode. Context pressure uses the active model's effective auto-compaction threshold (including model overrides), or the full context window when auto-compaction is disabled; unknown usage is shown as `ctx ?`. The bar drops out on narrow terminals, and other extension statuses remain visible. Provider allowance data is not yet available. If rendering fails, Pi's native footer is restored and the mode remains in its status line.
+`/modes` shows the sandbox verdict. The shared usage footer shows location, session statistics and model, then context pressure and the current mode. Context pressure uses the active model's effective auto-compaction threshold (including model overrides), or the full context window when auto-compaction is disabled; unknown usage is shown as `ctx ?`. The bar drops out on narrow terminals, and other extension statuses remain visible. When available, the row also shows the shortest provider allowance window (weekly if that is all that is reported), or a DeepSeek balance. Reset countdowns and bars disappear as space narrows. If rendering fails, Pi's native footer is restored and the mode remains in its status line.
 
-Other extensions can synchronously request the same context data with `pi.events.emit("usage:context", { reply: (data) => { /* data or undefined */ } })`; data contains `tokens`, `limit`, and `percent`, with unknown values represented by `null`. The footer makes no provider requests.
+Other extensions can synchronously request context data with `pi.events.emit("usage:context", { reply: (data) => { /* data or undefined */ } })`; data contains `tokens`, `limit`, and `percent`, with unknown values represented by `null`. This event remains context-only. For provider allowance, use `pi.events.emit("usage:allowance", { reply: (data) => { /* data or undefined */ } })`. Its sanitized, live data is either `{ kind: "windows", windows: [{ minutes, usedPercent, resetAt? }] }` (reset time in Unix milliseconds) or `{ kind: "balance", amount, currency }`; it contains no credentials or account identifiers. Unavailable, invalid or expired allowance is `undefined`.
+
+Allowance acquisition runs only while the live TUI footer is active. Credentials are re-resolved on activity and model changes; account-scoped data is cleared while identity is checked. Codex and Anthropic response headers are used when available, but ambiguous passive responses are omitted; WebSocket responses may not expose headers. For Codex OAuth on the official endpoint, a background GET to ChatGPT usage provides a fallback when live windows are unavailable. DeepSeek uses a background GET to its official balance endpoint on activation and activity. Anthropic has no active fallback; unsupported providers and multiple DeepSeek currencies are silently omitted. Requests are deduplicated, time-limited and cooled down; a valid `Retry-After` on HTTP 429 can extend the cooldown. There is no idle network polling: countdowns update locally. Cached data is scoped to the active account and expires after five minutes.
 
 - `--ask` starts a session in ask mode; the mode persists across resume.
 - Switching mid-session applies immediately: the toolset is swapped and bash starts or stops being sandboxed. When ask mode is switched off, the model is told once that work mode is active, so it stops repeating an earlier claim that it was in ask mode. Only the newest mode notice is kept in context, and the ask prompt is refreshed on every turn, so a long session does not accumulate stale instructions.
@@ -187,6 +189,7 @@ Extensions run inside the pi process with the same OS permissions as pi. Review 
 - `/handoff` sends the conversation and your goal to the current model to generate the continuation prompt.
 - `subagent` starts additional Pi processes, not an OS sandbox. An explicit `tools:` list is passed to the child; without one, the child gets Pi's default tools, not the caller's selected tool list. The bundled roles rely on instructions unless the running harness applies separate restrictions.
 - `modes` ask mode denies local filesystem writes through the OS sandbox described above. It does not restrict network access, so a sandboxed command can still change remote state if it can authenticate. Work mode has no restrictions.
+- Usage requests use the active provider credential only against its fixed official endpoint, reject redirects, and keep credentials and cached data in memory only. Codex GET is skipped when an HTTP(S) or ALL proxy environment variable is set. Usage failures never block the session.
 - No credentials are stored by this package. `EXA_API_KEY` is read from the environment at call time.
 
 ## Provenance
@@ -205,6 +208,8 @@ sassy-pi-extensions/
 │   │   ├── backends.ts
 │   │   └── index.ts
 │   ├── usage/
+│   │   ├── acquisition.ts
+│   │   ├── provider.ts
 │   │   ├── context.ts
 │   │   ├── footer.ts
 │   │   └── index.ts
@@ -251,6 +256,8 @@ pi -e ~/Documents/Workspace/Sassywares/sassy-pi-extensions
 ```
 
 Manual checks after a change:
+
+- Compare Codex and Anthropic reported windows and reset countdowns, including weekly-only and narrow widths; compare DeepSeek balance and currency. Switch accounts and providers during refresh, and check failed or expired data disappears without warnings or idle requests.
 
 - `web_search` with and without `EXA_API_KEY`.
 - `web_fetch` on a normal page, and on `http://localhost:3000` (must be rejected).

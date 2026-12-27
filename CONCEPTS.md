@@ -75,3 +75,7 @@ For bundled Sassy roles, a shared file under `/tmp/sassywares/grounding/`, writt
 ## Context pressure
 
 The current context tokens as a percentage of the effective auto-compaction threshold, or the full context window when auto-compaction is disabled. It is not provider allowance or cumulative session usage.
+
+## Provider allowance
+
+A provider-reported consumption window or remaining balance for the active account, distinct from context pressure. The footer prefers the shortest available window; unsupported or unavailable data is omitted.
