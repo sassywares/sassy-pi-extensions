@@ -16,7 +16,6 @@
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createWrappedOperations, detectBackend, type SandboxBackend } from "./backends.ts";
-import { createModesFooter, type ModeBadge } from "./footer.ts";
 
 type Mode = "work" | "ask";
 
@@ -62,8 +61,6 @@ export default function modesExtension(pi: ExtensionAPI): void {
 	let backendChecked = false;
 	let workTools: string[] | undefined;
 	let announceWork = false;
-	let footerStatus: "none" | "custom" | "fallback" = "none";
-	let footerTui: { requestRender(): void } | undefined;
 	const wrappedCalls = new Set<string>();
 
 	function configuredAskTools(): string[] {
@@ -84,69 +81,13 @@ export default function modesExtension(pi: ExtensionAPI): void {
 		pi.appendEntry(STATE_CUSTOM_TYPE, { mode } satisfies PersistedState);
 	}
 
-	function badgeSpec(): ModeBadge {
-		if (mode === "work") return { text: "▶ work", tone: "accent" };
-		if (backend) return { text: `⏸ ask · ro(${backend.id})`, tone: "warning" };
-		return { text: "⏸ ask · bash off", tone: "error" };
-	}
-
 	function updateStatus(ctx: ExtensionContext): void {
-		// The custom footer draws the badge itself, right-aligned.
-		if (footerStatus === "custom") {
-			ctx.ui.setStatus("modes", undefined);
-			footerTui?.requestRender();
-			return;
-		}
-		const badge = badgeSpec();
-		ctx.ui.setStatus("modes", ctx.ui.theme.fg(badge.tone, badge.text));
+		const text = mode === "work" ? "work" : "ask";
+		ctx.ui.setStatus("modes", ctx.ui.theme.fg("dim", text));
+		pi.events.emit("modes:change", mode);
 	}
 
-	/**
-	 * Install a footer that keeps pi's rendering and appends the badge aligned to
-	 * the right edge. Falls back to the native footer plus a status line if pi's
-	 * footer cannot be driven from here.
-	 */
-	function installFooter(ctx: ExtensionContext): void {
-		if (ctx.mode !== "tui" || footerStatus === "custom") return;
-		const autoCompact = pi.getSettings().compaction?.enabled !== false;
-
-		ctx.ui.setFooter((tui, theme, footerData) => {
-			footerTui = tui;
-			const unsubscribe = footerData.onBranchChange(() => tui.requestRender());
-			return {
-				...createModesFooter(ctx, theme, footerData, badgeSpec, {
-					autoCompact,
-					onError: () => {
-						footerStatus = "fallback";
-						footerTui = undefined;
-						queueMicrotask(() => {
-							ctx.ui.setFooter(undefined);
-							updateStatus(ctx);
-						});
-					},
-				}),
-				dispose() {
-					unsubscribe();
-					footerTui = undefined;
-				},
-			};
-		});
-		footerStatus = "custom";
-		ctx.ui.setStatus("modes", undefined);
-	}
-
-	/**
-	 * pi invalidates its own footer on a model or thinking change; a custom footer
-	 * is not in that path, so ask it to redraw explicitly. Without this the model
-	 * name and thinking level can stay stale until the next unrelated repaint.
-	 */
-	pi.on("model_select", () => {
-		footerTui?.requestRender();
-	});
-
-	pi.on("thinking_level_select", () => {
-		footerTui?.requestRender();
-	});
+	pi.events.on("modes:request", () => pi.events.emit("modes:change", mode));
 
 	function describe(): string {
 		const lines = [
@@ -338,7 +279,6 @@ export default function modesExtension(pi: ExtensionAPI): void {
 			workTools = pi.getActiveTools();
 			pi.setActiveTools(askToolset());
 		}
-		installFooter(ctx);
 		updateStatus(ctx);
 	});
 }

@@ -43,7 +43,8 @@
       "./extensions/web-search.ts",
       "./extensions/handoff.ts",
       "./extensions/subagent/index.ts",
-      "./extensions/modes/index.ts"
+      "./extensions/modes/index.ts",
+      "./extensions/usage/index.ts"
     ]
   }
 }

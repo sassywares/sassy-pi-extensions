@@ -71,3 +71,7 @@ For bundled Sassy roles, a shared file under `/tmp/sassywares/grounding/`, writt
 ## Upstream derivation
 
 `handoff` and `subagent` are modified versions of pi's MIT-licensed examples and documentation. `NOTICE` records the attribution; `LICENSE` covers this repository.
+
+## Context pressure
+
+The current context tokens as a percentage of the effective auto-compaction threshold, or the full context window when auto-compaction is disabled. It is not provider allowance or cumulative session usage.

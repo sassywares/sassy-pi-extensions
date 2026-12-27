@@ -152,7 +152,9 @@ Writes do not fail quietly and they are not matched by pattern. `rm`, `sed -i`, 
 
 A backend is only trusted after it proves both halves of the contract: reads inside the working directory must succeed **and** a probe write there must fail. A backend that is installed but cannot enforce (for example bubblewrap on a distribution that blocks unprivileged user namespaces) is discarded, and ask mode continues without bash rather than falling back to a command allowlist. The working directory always wins over the temp allowance: if the project itself lives under the temp directory, temp writes are denied too and `/modes` reports `temp dir is read-only`.
 
-`/modes` shows the verdict. The mode badge sits on a footer line of its own, aligned to the right edge: `▶ work`, `⏸ ask · ro(sandbox-exec)`, or `⏸ ask · bash off`. To place it there without reimplementing pi's footer, the extension delegates to pi's own `FooterComponent` and appends the badge line, so directory, session name, token stats, model, and context usage stay exactly as pi renders them. If a future pi release changes what that component reads, the extension restores the native footer and falls back to a left-aligned status line. The shim reads the model and thinking level through getters, so `/model` and `/thinking` changes appear in the footer immediately instead of staying frozen at the values the session started with.
+`/modes` shows the sandbox verdict. The shared usage footer shows location, session statistics and model, then context pressure and the current mode. Context pressure uses the active model's effective auto-compaction threshold (including model overrides), or the full context window when auto-compaction is disabled; unknown usage is shown as `ctx ?`. The bar drops out on narrow terminals, and other extension statuses remain visible. Provider allowance data is not yet available. If rendering fails, Pi's native footer is restored and the mode remains in its status line.
+
+Other extensions can synchronously request the same context data with `pi.events.emit("usage:context", { reply: (data) => { /* data or undefined */ } })`; data contains `tokens`, `limit`, and `percent`, with unknown values represented by `null`. The footer makes no provider requests.
 
 - `--ask` starts a session in ask mode; the mode persists across resume.
 - Switching mid-session applies immediately: the toolset is swapped and bash starts or stops being sandboxed. When ask mode is switched off, the model is told once that work mode is active, so it stops repeating an earlier claim that it was in ask mode. Only the newest mode notice is kept in context, and the ask prompt is refreshed on every turn, so a long session does not accumulate stale instructions.
@@ -201,6 +203,9 @@ sassy-pi-extensions/
 │   ├── web-search.ts
 │   ├── modes/
 │   │   ├── backends.ts
+│   │   └── index.ts
+│   ├── usage/
+│   │   ├── context.ts
 │   │   ├── footer.ts
 │   │   └── index.ts
 │   └── subagent/
