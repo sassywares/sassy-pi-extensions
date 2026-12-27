@@ -3,12 +3,12 @@ artifact: revision
 r: 8
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P1]
-commit: null
+commit: 12ba5b745ebc4f740e02b297a00361159c6e1267
 ---
 
 # R08 — Abbreviate the home directory in the footer
@@ -26,3 +26,8 @@ commit: null
 
 - **R08-Q1.** Confirm the native Pi rule for the already approved first row: display the home directory as `~`, descendants as `~/…`, and leave unrelated paths (including filesystem root) unchanged. This saves columns without changing the actual working directory.
   - Answer: “apply” — confirmed the native Pi rule.
+
+## Recorded
+
+- R08.1 applied — D22 adds home shorthand to row one before width fitting. Branch, session name and unrelated paths are preserved.
+- Superseded: none; this clarifies D6.

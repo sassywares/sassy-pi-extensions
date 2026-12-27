@@ -113,4 +113,4 @@ Show context pressure and the active provider’s session allowance at a glance 
 | R05 | 2026-12-28 | amend | P1 | Separate the context segments with a space | applied |
 | R06 | 2026-12-28 | amend | P1 | Retain the existing one-column gap; no narrower visible space | dropped |
 | R07 | 2026-12-28 | amend | P1 | Restore dim footer styling | applied |
-| R08 | 2026-12-28 | amend | P1 | Abbreviate the home directory in row one | open |
+| R08 | 2026-12-28 | amend | P1 | Abbreviate the home directory in row one | applied |
