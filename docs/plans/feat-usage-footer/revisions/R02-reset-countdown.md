@@ -3,12 +3,12 @@ artifact: revision
 r: 2
 date: 2026-12-27
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 336aa98c70b170c7e167ee7f5d6565dca1338451
 ---
 
 # R02 — Format reset countdowns by remaining duration
@@ -43,3 +43,8 @@ commit: null
 - **R02-Q1.** The timestamp represents a provider reset, not predicted exhaustion. Recommend days and hours above 24h and hours and minutes at or below 24h (minutes alone below 1h). Longer values lose minute precision. Confirm that minutes should remain on shorter countdowns.
   - Answer: “1. I'd not display the minutes until below 1 hour, to improve formatting”
   - Confirmed direction: Show minutes only below one hour; otherwise show hours up to a day, then days with hours. No change to the provider reset semantics.
+
+## Recorded
+
+- R02.1 applied — Compact reset countdown units. R02 refines D7. The local countdown is time remaining until the reported reset, not predicted exhaustion. Show minutes only below an hour, hours alone from one hour through 24 hours, and days with hours above 24 hours. Never display zero minutes for an unexpired window.
+- Superseded: none; adds presentation rules to D7.
