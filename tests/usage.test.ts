@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { join } from "node:path";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import usageExtension from "../extensions/usage/index.ts";
 import { contextUsage } from "../extensions/usage/context.ts";
 import { createUsageFooter } from "../extensions/usage/footer.ts";
@@ -38,6 +39,35 @@ test("footer styles all main rows with dim and leaves statuses separate", () => 
  expect(rows.slice(0, 3)).toEqual(calls.map(([token, text]) => `<${token}>${text}</${token}>`));
  expect(rows[2]).toContain("ctx ████░░░░ ░░ 40%");
  expect(rows.slice(3)).toEqual(["ready"]);
+});
+
+test("footer abbreviates only home and descendants before fitting", () => {
+ const previousHome = process.env.HOME;
+ const previousProfile = process.env.USERPROFILE;
+ const home = join(process.cwd(), "home");
+ const data = { getGitBranch: () => "main", getExtensionStatuses: () => new Map() } as any;
+ const row = (cwd: string, width = 100) => {
+  const context = ctx();
+  context.sessionManager.getCwd = () => cwd;
+  return createUsageFooter(context, { fg: (_: string, s: string) => s } as any, data, () => ({}), () => "work", () => { throw Error("fallback"); }).render(width)[0];
+ };
+ try {
+  process.env.HOME = home;
+  process.env.USERPROFILE = join(process.cwd(), "other-profile");
+  expect(row(home)).toBe("~ (main) • name");
+  expect(row(join(home, "project"))).toBe(`~${join("/", "project")} (main) • name`);
+  expect(stripTerminalSequences(row(join(home, "project"), 10))).toBe("~/project ");
+  expect(row(`${home}-sibling`)).toBe(`${home}-sibling (main) • name`);
+  expect(row(join(process.cwd(), "elsewhere"))).toBe(`${join(process.cwd(), "elsewhere")} (main) • name`);
+  delete process.env.HOME;
+  process.env.USERPROFILE = home;
+  expect(row(home)).toBe("~ (main) • name");
+  delete process.env.USERPROFILE;
+  expect(row(home)).toBe(`${home} (main) • name`);
+ } finally {
+  if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+  if (previousProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = previousProfile;
+ }
 });
 
 test("footer keeps statuses and fits narrow widths", () => {

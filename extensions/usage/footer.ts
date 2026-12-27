@@ -1,3 +1,4 @@
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { ExtensionContext, ReadonlyFooterDataProvider, Theme } from "@earendil-works/pi-coding-agent";
 import { contextUsage } from "./context.ts";
@@ -33,6 +34,15 @@ export function allowanceData(value: AcquiredUsage | undefined, now = Date.now()
  return windows.length ? { kind: "windows", windows } : undefined;
 }
 
+function formatCwd(cwd: string): string {
+ const home = process.env.HOME || process.env.USERPROFILE;
+ if (!home) return cwd;
+ const relativeToHome = relative(resolve(home), resolve(cwd));
+ if (relativeToHome === "") return "~";
+ if (relativeToHome === ".." || relativeToHome.startsWith(`..${sep}`) || isAbsolute(relativeToHome)) return cwd;
+ return `~${sep}${relativeToHome}`;
+}
+
 function fit(text: string, width: number): string { return width > 0 ? truncateToWidth(text, width, "") : ""; }
 function clean(text: string): string { return stripTerminalSequences(text).replace(/[\x00-\x20\x7f]+/g, " ").trim(); }
 function number(n: number): string { return n < 1000 ? String(n) : n < 10000 ? `${(n / 1000).toFixed(1)}k` : n < 1000000 ? `${Math.round(n / 1000)}k` : `${(n / 1000000).toFixed(1)}M`; }
@@ -54,7 +64,7 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
     const manager = ctx.sessionManager;
     const branch = data.getGitBranch();
     const name = manager.getSessionName();
-    const location = clean(`${manager.getCwd()}${branch ? ` (${branch})` : ""}${name ? ` • ${name}` : ""}`);
+    const location = clean(`${formatCwd(manager.getCwd())}${branch ? ` (${branch})` : ""}${name ? ` • ${name}` : ""}`);
     const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
     for (const entry of manager.getEntries()) {
      const u = entry.type === "message" ? (entry.message as any).usage : (entry as any).usage;
