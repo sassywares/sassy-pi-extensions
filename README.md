@@ -57,7 +57,7 @@ git clone https://github.com/sassywares/sassy-pi-extensions.git
 pi install ./sassy-pi-extensions
 ```
 
-To use the bundled Sassy roles, follow [Sassy Skills installation](https://github.com/sassywares/sassy-skills#installation), then ask Sassy Setup to inspect and wire any missing native definitions. Installing the skills delivers the role assets; it does not register them with Pi. Setup previews additions and never replaces a same-named definition. Existing users of the separate `sassy-agents` distribution can keep their current definitions, profiles, and links while evaluating the bundle. Don't install a second copy over them or mix the old roster's grounding paths with the bundled workflow.
+To use the bundled Sassy roles, follow [Sassy Skills installation](https://github.com/sassywares/sassy-skills#installation), then reload Pi (`/reload`) if needed for skill discovery. Installing the skills delivers the role assets; it does not register them with Pi. In an already configured project, Sassy Setup defaults to a check that inspects roles but never wires them. For additions, use `/skill:sassy-setup mode:init`: Setup previews changes and wires only approved, genuinely missing definitions, never replacing existing or custom roles. Existing users of the separate `sassy-agents` distribution can keep their current definitions, profiles, and links while evaluating the bundle. Don't install a second copy over them or mix the old roster's grounding paths with the bundled workflow.
 
 Reload pi (`/reload`) and confirm:
 
