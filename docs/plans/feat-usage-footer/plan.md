@@ -100,4 +100,4 @@ Show context pressure and the active provider’s session allowance at a glance 
 
 | R | Date | Class | Target | Summary | Status |
 |---|------|-------|--------|---------|--------|
-| R01 | 2026-12-27 | amend | P1 | Full-window context bar with a compaction divider | open |
+| R01 | 2026-12-27 | amend | P1 | Full-window context bar with a compaction divider | applied |
