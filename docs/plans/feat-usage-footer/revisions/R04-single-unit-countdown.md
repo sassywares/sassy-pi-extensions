@@ -3,12 +3,12 @@ artifact: revision
 r: 4
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: [R02.1]
 depends_on: []
 phases: [P2]
-commit: null
+commit: 5641e7854474022ec92b3f33e4f589827af43937
 ---
 
 # R04 — Show one reset unit
@@ -32,3 +32,10 @@ commit: null
 
 - **R04-Q1.** Should a day count still include hours? One unit saves space at the cost of that detail.
   - Answer confirmed by the explicit request above: Use one unit rather than preserving hour detail above a day. Examples explicitly specified: `6d`, `5h`, `42m`.
+
+## Recorded
+
+- R04.1 applied — D19. Show only the largest applicable unit: whole days from 24h, whole hours from 1h, otherwise minutes. Retain expiry and nonzero minute handling.
+- Supersedes the units in this earlier wording:
+
+> - D17: R02 refines D7. The local countdown is time remaining until the reported reset, not predicted exhaustion. Show minutes only below an hour, hours alone from one hour through 24 hours, and days with hours above 24 hours. Never display zero minutes for an unexpired window.
