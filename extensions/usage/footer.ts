@@ -65,7 +65,7 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
     const stats = [totals.input && `↑${number(totals.input)}`, totals.output && `↓${number(totals.output)}`, totals.cacheRead && `R${number(totals.cacheRead)}`, totals.cacheWrite && `W${number(totals.cacheWrite)}`, totals.cost && `$${totals.cost.toFixed(3)}`].filter(Boolean).join(" ");
     const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}${ctx.model.reasoning ? ` • ${ctx.thinkingLevel || "off"}` : ""}` : "no-model";
     const usage = contextUsage(ctx, settings());
-    const percent = usage?.percent;
+    const percent = usage?.windowPercent;
     const value = percent == null ? "?" : `${Math.round(percent)}%`;
     const modeText = mode() ?? "";
     const available = Math.max(0, width - visibleWidth(modeText) - (modeText ? 1 : 0));
@@ -80,20 +80,23 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
      const hours = Math.floor(minutes / 60);
      return ` (${hours ? `${hours}h` : ""}${minutes % 60 || !hours ? `${minutes % 60}m` : ""})`;
     })();
-    const bar = (n: number, size: number) => {
+    const bar = (n: number, size: number, threshold?: number | null) => {
      const filled = Math.round(Math.max(0, Math.min(100, n)) / 100 * size);
-     return `${"█".repeat(filled)}${"░".repeat(size - filled)}`;
+     const cells = `${"█".repeat(filled)}${"░".repeat(size - filled)}`;
+     if (threshold == null || size < 2) return cells;
+     const slot = Math.max(1, Math.min(size - 1, Math.round(threshold * size)));
+     return `${cells.slice(0, slot)}│${cells.slice(slot)}`;
     };
     let usageText = value;
     function* candidates(): Generator<string> {
     const build = (size: number, withCountdown: boolean) => {
-     const context = `ctx ${percent != null && size ? `${bar(percent, size)} ` : ""}${value}`;
+     const context = `ctx ${percent != null && size ? `${bar(percent, size, usage?.compactionThreshold)} ` : ""}${value}`;
      const extra = window ? `${clean(window.label)} ${size ? `${bar(window.percent, size)} ` : ""}${Math.round(window.percent)}%` : providerValue;
      return `${context}${extra ? ` · ${extra}${withCountdown ? countdown : ""}` : ""}`;
     };
      if (countdown) yield build(10, true);
      for (let size = 10; size >= 0; size--) yield build(size, false);
-     if (providerValue) for (let size = 10; size >= 0; size--) yield `ctx ${percent != null && size ? `${bar(percent, size)} ` : ""}${value}`;
+     if (providerValue) for (let size = 10; size >= 0; size--) yield `ctx ${percent != null && size ? `${bar(percent, size, usage?.compactionThreshold)} ` : ""}${value}`;
      yield value;
     }
     for (const candidate of candidates()) {

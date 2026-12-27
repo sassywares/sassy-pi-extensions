@@ -26,6 +26,7 @@ Show context pressure and the active provider’s session allowance at a glance 
 - D13: Show just the `ctx` bar and percentage, never a raw used/limit token pair, even at full width. With auto-compaction enabled use the effective Pi threshold, including Pi’s default reserve when unconfigured; when disabled use the full active model context window. Leave Pi settings untouched (user-directed, percentage only over counts; user-approved threshold behavior).
 - D14: When the configured threshold is invalid (including a reserve at or above the window), use the full positive model window for display only. Do not change Pi’s compaction behavior or settings (user-approved over rendering a meaningless percentage).
 - D15: Preserve mode enforcement, mode switching and information available through `/modes`. Only the display contract changes; revise the badge and native-row checks with it (from code: `extensions/modes/index.ts:86–157`, `AGENTS.md:162–163`; user-approved D6 and D10).
+- D16: R01 supersedes D11 and D13 on the denominator. Show one `ctx` bar and percentage against the full model context window. A separator within the bar marks the effective auto-compaction threshold under D12. Omit the separator for disabled, invalid or non-interior thresholds and where too narrow to place it meaningfully. No raw counts or extra meter.
 
 ## Constraints
 - Pi TUI display for the current user and active account. No provider or model tokens, account identifiers or credentials in rendered usage data or logs. Use existing authorized provider access only; do not forward credentials across providers. No changes to Pi settings, permissions, model limits, or transport.
@@ -67,7 +68,7 @@ Show context pressure and the active provider’s session allowance at a glance 
 
 | ID | Check | Mode | Status | Notes |
 |----|-------|------|--------|-------|
-| P1-Q1 | Open Pi with a model override and compare the displayed percent with current tokens divided by the compaction threshold. Switch to an unconfigured model and check the active default is used. Never show the raw pair. | Manual | Pending | |
+| P1-Q1 | Compare the percentage to usage divided by the full model window. Check the divider against the model override, then a model using the effective default. Never show raw counts. (R01) | Manual | Pending | |
 | P1-Q2 | In a disposable configuration check disabled compaction and a nonpositive threshold. Both use the full window for display; check the configuration remains unchanged. Compact and confirm no stale percentage while token usage is unknown. | Manual | Pending | |
 | P1-Q3 | Toggle ask/work, inspect `/modes`, and narrow then widen the terminal. Check alignment, monochrome styling, no duplicate context, preserved extension statuses and no wrapping. | Manual | Pending | |
 
@@ -99,3 +100,4 @@ Show context pressure and the active provider’s session allowance at a glance 
 
 | R | Date | Class | Target | Summary | Status |
 |---|------|-------|--------|---------|--------|
+| R01 | 2026-12-27 | amend | P1 | Full-window context bar with a compaction divider | open |

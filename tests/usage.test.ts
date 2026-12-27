@@ -18,7 +18,15 @@ describe("context pressure", () => {
   expect(contextUsage(ctx(), { compaction: { reserveTokens: 20000 } })?.limit).toBe(80000);
   for (const reserveTokens of [-1, 100000, 100001, 1.5, NaN, Infinity]) expect(contextUsage(ctx(), { compaction: { reserveTokens } })?.limit).toBe(100000);
  });
- test("unknown stays unknown", () => expect(contextUsage(ctx(null), {})?.percent).toBeNull());
+ test("exposes full-window data without changing threshold-based fields", () => {
+  expect(contextUsage(ctx(), {})).toEqual({ tokens: 40000, limit: 83616, percent: 40000 / 83616 * 100, window: 100000, windowPercent: 40, compactionThreshold: 0.83616 });
+  expect(contextUsage(ctx(), { compaction: { reserveTokens: 20000, modelOverrides: { "test/model": { reserveTokens: 50000 } } } })?.compactionThreshold).toBe(0.5);
+  expect(contextUsage(ctx(), { compaction: { reserveTokens: 20000 } })?.compactionThreshold).toBe(0.8);
+  for (const compaction of [{ enabled: false }, { reserveTokens: 0 }, { reserveTokens: -1 }, { reserveTokens: 100000 }, { reserveTokens: NaN }]) expect(contextUsage(ctx(), { compaction })?.compactionThreshold).toBeNull();
+  expect(contextUsage(ctx(null), {})?.windowPercent).toBeNull();
+  expect(contextUsage(ctx(null), {})?.percent).toBeNull();
+  expect(contextUsage({ ...ctx(), getContextUsage: () => ({ contextWindow: 0 }) }, {})).toBeUndefined();
+ });
 });
 
 test("footer keeps statuses and fits narrow widths", () => {
@@ -37,6 +45,20 @@ test("footer keeps statuses and fits narrow widths", () => {
  for (let width = 1; width <= 30; width++) expect(visibleWidth(row(width))).toBeLessThanOrEqual(width);
 });
 
+
+test("context divider marks a boundary without hiding filled cells", () => {
+ const data = { getGitBranch: () => undefined, getExtensionStatuses: () => new Map() } as any;
+ const row = (tokens: number | null, compaction: any, width = 80) => createUsageFooter(ctx(tokens), { fg: (_: string, s: string) => s } as any, data, () => ({ compaction }), () => "", () => { throw Error("fallback"); }).render(width)[2];
+ expect(row(40000, {})).toContain("ctx ████░░░░│░░ 40%");
+ expect(row(95000, { reserveTokens: 6000 })).toContain("ctx █████████│█ 95%");
+ expect(row(40000, { reserveTokens: 50000 })).toContain("ctx ████░│░░░░░ 40%");
+ expect(row(40000, { enabled: false })).not.toContain("│");
+ expect(row(40000, { reserveTokens: 100000 })).not.toContain("│");
+ expect(row(null, {})).toContain("ctx ?");
+ expect(row(null, {})).not.toContain("│");
+ for (let width = 1; width <= 40; width++) expect(visibleWidth(row(95000, { reserveTokens: 6000 }, width))).toBeLessThanOrEqual(width);
+ expect(row(95000, { reserveTokens: 6000 }, 9)).not.toContain("│");
+});
 
 test("provider footer prioritizes windows, countdown and compact widths", () => {
  const data = { getGitBranch: () => undefined, getExtensionStatuses: () => new Map() } as any;
@@ -83,6 +105,10 @@ test("lifecycle requests mode, redraws and restores native footer on failure", a
  let reply: any;
  events.get("usage:context")?.({ reply: (value: any) => { reply = value; } });
  expect(reply.tokens).toBe(40000);
+ expect(reply.limit).toBe(83616);
+ expect(reply.percent).toBe(40000 / 83616 * 100);
+ expect(reply.windowPercent).toBe(40);
+ expect(reply.compactionThreshold).toBe(0.83616);
  data.getGitBranch = () => { throw Error("failed"); };
  expect(footer.render(80)).toEqual([]);
  await Promise.resolve();
@@ -130,7 +156,7 @@ test("delayed Codex auth preserves fallback cache and rejects stale requests", a
   handlers.get("model_select")!({}, { ...context, model: { ...model, provider: "unsupported" } });
   release({ ok: true, apiKey: key }); await stale;
   handlers.get("after_provider_response")!({ status: 200, headers: {} }, context);
-  expect(footer.render(80)[2]).not.toContain("40%");
+  expect(footer.render(80)[2]).not.toContain("5h");
  } finally {
   footer?.dispose(); handlers.get("session_shutdown")!(); globalThis.fetch = previousFetch;
   for (const [k, value] of proxies) if (value !== undefined) process.env[k] = value;
