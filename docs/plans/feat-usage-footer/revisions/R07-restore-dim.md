@@ -3,12 +3,12 @@ artifact: revision
 r: 7
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: [R03.1]
 depends_on: []
 phases: [P1]
-commit: null
+commit: 4fcce7245b32291a644d06b67d6993fa391f0eea
 ---
 
 # R07 — Restore dim footer styling
@@ -32,3 +32,10 @@ commit: null
 
 - **R07-Q1.** Restore the prior dim styling rather than the brighter muted treatment?
   - Confirmed: “Let's revert the color of the footer, too bright now” — restore `dim` on the three main rows.
+
+## Recorded
+
+- R07.1 applied — D21 restores the dim style to all three rows. The countdown and status lines are unchanged.
+- Superseded on brightness:
+
+> - D18: R03 supersedes D10 on brightness only. Style all three footer rows with the brighter monochrome Pi `muted` theme token rather than `dim`. Preserve other extensions’ statuses.

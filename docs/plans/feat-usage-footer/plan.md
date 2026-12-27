@@ -110,4 +110,4 @@ Show context pressure and the active provider’s session allowance at a glance 
 | R03 | 2026-12-27 | amend | P1 | Brighter monochrome footer | applied |
 | R04 | 2026-12-28 | amend | P2 | Show one reset unit | applied |
 | R05 | 2026-12-28 | amend | P1 | Separate the context segments with a space | applied |
-| R07 | 2026-12-28 | amend | P1 | Restore dim footer styling | open |
+| R07 | 2026-12-28 | amend | P1 | Restore dim footer styling | applied |
