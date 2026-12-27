@@ -89,7 +89,7 @@ To exercise `subagent` end to end, use a disposable setup with bundled roles wir
 
 ## Branches: `main` only
 
-`main` is the only branch and the only release line. There is no `anthropic` branch, no provider-specific branch, and no provider-specific release.
+`main` is the only branch and the only current release line. There is no `anthropic` branch or supported provider-specific release. The historical npm `anthropic` dist-tag remains published but is not a current or supported install path.
 
 Provider choice is configuration, not a branch:
 
@@ -142,7 +142,7 @@ thinking: low
 Rules enforced there:
 
 - Profile names are lowercase letters, digits, and dashes, and must be unique within an agent.
-- `model` is always `provider/id`; `thinking` is one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
+- Profile models are intended as `provider/id`, but the parser checks only that the trimmed value is nonempty and contains `/`; a plain model pin is only trimmed. Neither check validates model availability. Profile `thinking` is one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; top-level `thinking` is only trimmed by the parser and resolved at runtime.
 - `profiles:` and `model:` are mutually exclusive — pinning a model and offering profiles at once is a parse error.
 - A bad file is reported when its agent is dispatched; discovery keeps walking the directory.
 
@@ -156,7 +156,7 @@ There is no test runner. Verify manually:
 - `web_search` works with and without `EXA_API_KEY`.
 - `web_fetch` returns page text, and rejects `http://localhost:3000` and private IPs.
 - `/title`, `/title <text>`, automatic naming, and `PI_AUTO_TITLE=0`.
-- `/handoff <goal>` or `/handoff mode:review <goal>` opens an editable prompt; `/handoff mode:pipeline <goal>` sends it.
+- `/handoff <goal>` opens an editable prompt in a new session for manual submission; mode-like text is part of the goal, not a command option.
 - `subagent` runs a single task and a chain using `{previous}` against disposable definitions; a project-scope dispatch selects the intended project definition without changing any user definition.
 - A fixture dispatch with a known profile uses its declared model; the same dispatch with a missing profile fails with the available names. Check environment and merged-settings precedence only in disposable configuration.
 - `/modes` reports `sandbox-exec` or `bwrap`, and the footer badge matches.
@@ -229,7 +229,7 @@ Guards in the workflow:
 - A stable version publishes to `latest`.
 - A prerelease publishes under the dist-tag named by its identifier (`-beta.1` → `beta`) and may never use `latest`.
 
-There are no provider-specific dist-tags. Selecting Anthropic is a profile choice in settings, not an install choice.
+There are no supported provider-specific dist-tags; the historical `anthropic` tag is not a current install path. Selecting Anthropic is a profile choice in settings, not an install choice.
 
 ## Docs upkeep
 

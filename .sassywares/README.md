@@ -25,13 +25,13 @@ scopes installed, Claude Code runs the user-scope copy.
 
 ## Agents
 
-The skills dispatch five subagents by name — `scout`, `worker`, `reviewer`,
-`simplifier`, `validator` — from [sassy-agents](https://github.com/sassywares/sassy-agents),
-one folder per harness (`pi/`, `claude/`). They live either in the harness's
-user directory (`~/.pi/agent/agents/`, `~/.claude/agents/`, linked by
-`sassy-agents/scripts/install.sh <harness>`) or in this project's
-`.pi/agents/` / `.claude/agents/`. `sassy-setup` checks for them and offers to
-install them when missing.
+The skills dispatch five bundled roles by name — `scout`, `worker`, `reviewer`,
+`simplifier`, and `validator`. Follow [Sassy Skills installation](https://github.com/sassywares/sassy-skills#installation),
+then use `sassy-setup` check to inspect native definitions in existing projects;
+check never wires roles. To add genuinely missing roles, explicitly request a fresh
+`sassy-setup` `mode:init`, which previews additions and wires only approved ones.
+Installing skills alone does not register them. Existing same-named definitions
+and legacy links are left in place.
 
 ## Missing skills
 

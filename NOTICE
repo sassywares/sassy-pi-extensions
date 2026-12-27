@@ -4,8 +4,8 @@
 and documentation of [pi](https://github.com/earendil-works/pi), Copyright (c)
 Mario Zechner and contributors, licensed under the MIT License.
 
-They have been modified for the Sassywares workflow: `/handoff mode:pipeline`,
-profile-based model selection, and local behavior changes. See `LICENSE` for the
+They have been modified for the Sassywares workflow, including profile-based
+model selection and local behavior changes. See `LICENSE` for the
 license covering this repository.
 
 The bundled Sassy agent roles are maintained in
