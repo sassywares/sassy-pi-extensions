@@ -104,4 +104,4 @@ Show context pressure and the active provider’s session allowance at a glance 
 |---|------|-------|--------|---------|--------|
 | R01 | 2026-12-27 | amend | P1 | Full-window context bar with a compaction divider | applied |
 | R02 | 2026-12-27 | amend | P2 | Compact reset countdown units | applied |
-| R03 | 2026-12-27 | amend | P1 | Brighter monochrome footer | open |
+| R03 | 2026-12-27 | amend | P1 | Brighter monochrome footer | applied |
