@@ -88,7 +88,7 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
      const cells = `${"█".repeat(filled)}${"░".repeat(size - filled)}`;
      if (threshold == null || size < 2) return cells;
      const slot = Math.max(1, Math.min(size - 1, Math.round(threshold * size)));
-     return `${cells.slice(0, slot)}│${cells.slice(slot)}`;
+     return `${cells.slice(0, slot)} ${cells.slice(slot)}`;
     };
     let usageText = value;
     function* candidates(): Generator<string> {

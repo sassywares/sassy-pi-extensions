@@ -74,7 +74,7 @@ For bundled Sassy roles, a shared file under `/tmp/sassywares/grounding/`, writt
 
 ## Context pressure
 
-The current context tokens as a percentage of the full context window. A divider on the footer bar marks the effective enabled auto-compaction threshold when valid and space permits. It is not provider allowance or cumulative session usage.
+The current context tokens as a percentage of the full context window. A single-space gap on the footer bar marks the effective enabled auto-compaction threshold when valid and space permits. It is not provider allowance or cumulative session usage.
 
 ## Provider allowance
 

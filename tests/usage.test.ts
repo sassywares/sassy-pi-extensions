@@ -36,7 +36,7 @@ test("footer styles all main rows with muted and leaves statuses separate", () =
  const rows = footer.render(80);
  expect(calls.map(([token]) => token)).toEqual(["muted", "muted", "muted"]);
  expect(rows.slice(0, 3)).toEqual(calls.map(([token, text]) => `<${token}>${text}</${token}>`));
- expect(rows[2]).toContain("ctx ████░░░░│░░ 40%");
+ expect(rows[2]).toContain("ctx ████░░░░ ░░ 40%");
  expect(rows.slice(3)).toEqual(["ready"]);
 });
 
@@ -57,18 +57,17 @@ test("footer keeps statuses and fits narrow widths", () => {
 });
 
 
-test("context divider marks a boundary without hiding filled cells", () => {
+test("context gap marks a boundary without hiding filled cells", () => {
  const data = { getGitBranch: () => undefined, getExtensionStatuses: () => new Map() } as any;
  const row = (tokens: number | null, compaction: any, width = 80) => createUsageFooter(ctx(tokens), { fg: (_: string, s: string) => s } as any, data, () => ({ compaction }), () => "", () => { throw Error("fallback"); }).render(width)[2];
- expect(row(40000, {})).toContain("ctx ████░░░░│░░ 40%");
- expect(row(95000, { reserveTokens: 6000 })).toContain("ctx █████████│█ 95%");
- expect(row(40000, { reserveTokens: 50000 })).toContain("ctx ████░│░░░░░ 40%");
- expect(row(40000, { enabled: false })).not.toContain("│");
- expect(row(40000, { reserveTokens: 100000 })).not.toContain("│");
+ expect(row(40000, {})).toContain("ctx ████░░░░ ░░ 40%");
+ expect(row(95000, { reserveTokens: 6000 })).toContain("ctx █████████ █ 95%");
+ expect(row(40000, { reserveTokens: 50000 })).toContain("ctx ████░ ░░░░░ 40%");
+ expect(row(40000, { enabled: false })).toContain("ctx ████░░░░░░ 40%");
+ expect(row(40000, { reserveTokens: 100000 })).toContain("ctx ████░░░░░░ 40%");
  expect(row(null, {})).toContain("ctx ?");
- expect(row(null, {})).not.toContain("│");
  for (let width = 1; width <= 40; width++) expect(visibleWidth(row(95000, { reserveTokens: 6000 }, width))).toBeLessThanOrEqual(width);
- expect(row(95000, { reserveTokens: 6000 }, 9)).not.toContain("│");
+ expect(row(95000, { reserveTokens: 6000 }, 9).trim()).toBe("ctx █ 95%");
 });
 
 test("provider footer prioritizes windows, countdown and compact widths", () => {
