@@ -48,8 +48,8 @@ Show context pressure and the active provider’s session allowance at a glance 
 
 | Phase | Goal | Status |
 |-------|------|--------|
-| P1 | Show compaction-aware context and mode in the responsive footer | In progress |
-| P2 | Show the active provider’s available session usage or balance | In progress |
+| P1 | Show compaction-aware context and mode in the responsive footer | Done |
+| P2 | Show the active provider’s available session usage or balance | Done |
 
 ## Phases
 
@@ -73,9 +73,9 @@ Show context pressure and the active provider’s session allowance at a glance 
 
 | ID | Check | Mode | Status | Notes |
 |----|-------|------|--------|-------|
-| P1-Q1 | Compare the percentage to usage divided by the full model window. Check the divider against the model override, then a model using the effective default. Never show raw counts. (R01) | Manual | Pending | |
-| P1-Q2 | In a disposable configuration check disabled compaction and a nonpositive threshold. Both use the full window for display; check the configuration remains unchanged. Compact and confirm no stale percentage while token usage is unknown. | Manual | Pending | |
-| P1-Q3 | Toggle ask/work, inspect `/modes`, and narrow then widen the terminal. Check alignment, monochrome styling, no duplicate context, preserved extension statuses and no wrapping. | Manual | Pending | |
+| P1-Q1 | Compare the percentage to usage divided by the full model window. Check the divider against the model override, then a model using the effective default. Never show raw counts. (R01) | Manual | Done | User confirmed 2026-12-28. |
+| P1-Q2 | In a disposable configuration check disabled compaction and a nonpositive threshold. Both use the full window for display; check the configuration remains unchanged. Compact and confirm no stale percentage while token usage is unknown. | Manual | Done | User confirmed 2026-12-28. |
+| P1-Q3 | Toggle ask/work, inspect `/modes`, and narrow then widen the terminal. Check alignment, monochrome styling, no duplicate context, preserved extension statuses and no wrapping. | Manual | Done | User confirmed 2026-12-28. |
 
 ### P2 — Provider-aware session usage
 
@@ -97,9 +97,9 @@ Show context pressure and the active provider’s session allowance at a glance 
 
 | ID | Check | Mode | Status | Notes |
 |----|-------|------|--------|-------|
-| P2-Q1 | With representative Codex and Anthropic data, compare the window, used percent and countdown to the reported values. Check two-window and weekly-only cases and narrow the terminal to verify countdown then bar removal. | Manual | Pending | |
-| P2-Q2 | Switch to DeepSeek and compare remaining balance and currency with the provider. Switch to an unsupported provider and check only context and mode remain on the usage row. | Manual | Pending | |
-| P2-Q3 | Switch accounts during a refresh, then test failed and expired usage. Check no stale data, spinners, warnings or blocked prompts. While idle confirm countdowns advance without new network requests. | Manual | Pending | |
+| P2-Q1 | With representative Codex and Anthropic data, compare the window, used percent and countdown to the reported values. Check two-window and weekly-only cases and narrow the terminal to verify countdown then bar removal. | Manual | Done | User confirmed 2026-12-28. |
+| P2-Q2 | Switch to DeepSeek and compare remaining balance and currency with the provider. Switch to an unsupported provider and check only context and mode remain on the usage row. | Manual | Done | User confirmed 2026-12-28. |
+| P2-Q3 | Switch accounts during a refresh, then test failed and expired usage. Check no stale data, spinners, warnings or blocked prompts. While idle confirm countdowns advance without new network requests. | Manual | Done | User confirmed 2026-12-28. |
 
 ## Revisions
 
@@ -110,4 +110,5 @@ Show context pressure and the active provider’s session allowance at a glance 
 | R03 | 2026-12-27 | amend | P1 | Brighter monochrome footer | applied |
 | R04 | 2026-12-28 | amend | P2 | Show one reset unit | applied |
 | R05 | 2026-12-28 | amend | P1 | Separate the context segments with a space | applied |
+| R06 | 2026-12-28 | amend | P1 | Retain the existing one-column gap; no narrower visible space | dropped |
 | R07 | 2026-12-28 | amend | P1 | Restore dim footer styling | applied |
