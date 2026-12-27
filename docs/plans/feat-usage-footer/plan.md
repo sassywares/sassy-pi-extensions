@@ -27,6 +27,7 @@ Show context pressure and the active provider’s session allowance at a glance 
 - D14: When the configured threshold is invalid (including a reserve at or above the window), use the full positive model window for display only. Do not change Pi’s compaction behavior or settings (user-approved over rendering a meaningless percentage).
 - D15: Preserve mode enforcement, mode switching and information available through `/modes`. Only the display contract changes; revise the badge and native-row checks with it (from code: `extensions/modes/index.ts:86–157`, `AGENTS.md:162–163`; user-approved D6 and D10).
 - D16: R01 supersedes D11 and D13 on the denominator. Show one `ctx` bar and percentage against the full model context window. A separator within the bar marks the effective auto-compaction threshold under D12. Omit the separator for disabled, invalid or non-interior thresholds and where too narrow to place it meaningfully. No raw counts or extra meter.
+- D17: R02 refines D7. The local countdown is time remaining until the reported reset, not predicted exhaustion. Show minutes only below an hour, hours alone from one hour through 24 hours, and days with hours above 24 hours. Never display zero minutes for an unexpired window.
 
 ## Constraints
 - Pi TUI display for the current user and active account. No provider or model tokens, account identifiers or credentials in rendered usage data or logs. Use existing authorized provider access only; do not forward credentials across providers. No changes to Pi settings, permissions, model limits, or transport.
@@ -101,3 +102,4 @@ Show context pressure and the active provider’s session allowance at a glance 
 | R | Date | Class | Target | Summary | Status |
 |---|------|-------|--------|---------|--------|
 | R01 | 2026-12-27 | amend | P1 | Full-window context bar with a compaction divider | applied |
+| R02 | 2026-12-27 | amend | P2 | Compact reset countdown units | open |

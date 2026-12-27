@@ -76,9 +76,12 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
     const balance = provider?.balance;
     const providerValue = window ? `${clean(window.label)} ${Math.round(window.percent)}%` : balance && Number.isFinite(balance.amount) && clean(balance.currency) ? `${balance.amount} ${clean(balance.currency)}` : "";
     const countdown = window?.resetAt === undefined ? "" : (() => {
-     const minutes = Math.ceil((window.resetAt - now) / 60000);
-     const hours = Math.floor(minutes / 60);
-     return ` (${hours ? `${hours}h` : ""}${minutes % 60 || !hours ? `${minutes % 60}m` : ""})`;
+     const remaining = window.resetAt - now;
+     const hour = 3600000;
+     if (remaining < hour) return ` (${Math.ceil(remaining / 60000)}m)`;
+     const hours = Math.floor(remaining / hour);
+     if (remaining <= 24 * hour) return ` (${hours}h)`;
+     return ` (${Math.floor(hours / 24)}d${hours % 24}h)`;
     })();
     const bar = (n: number, size: number, threshold?: number | null) => {
      const filled = Math.round(Math.max(0, Math.min(100, n)) / 100 * size);
