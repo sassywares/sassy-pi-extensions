@@ -101,15 +101,16 @@ test("reset countdown uses real-duration boundaries and preserves width priority
   let resetAt: number | undefined;
   const footer = createUsageFooter(ctx(), { fg: (_: string, s: string) => s } as any, data, () => ({ compaction: { enabled: false } }), () => "work", () => { throw Error("fallback"); }, () => ({ weekly: { label: "week", percent: 30, resetAt } }));
   const row = (width = 80) => footer.render(width)[2];
-  for (const [remaining, expected] of [[1, "1m"], [60000, "1m"], [60001, "2m"], [3599999, "60m"], [3600000, "1h"], [8040000, "2h"], [86400000, "24h"], [86400001, "1d0h"], [367200000, "4d6h"]] as const) {
+  for (const [remaining, expected] of [[1, "1m"], [60000, "1m"], [60001, "2m"], [3599999, "60m"], [3600000, "1h"], [8040000, "2h"], [86399999, "23h"], [86400000, "1d"], [86400001, "1d"], [367200000, "4d"], [522000000, "6d"]] as const) {
    resetAt = now + remaining;
    expect(row()).toContain(`(${expected})`);
   }
   resetAt = now + 367200000;
-  expect(row(80)).toContain("(4d6h)");
+  expect(row(80)).toContain("(4d)");
   expect(row(45)).toBe("ctx ████░░░░░░ 40% · week ███░░░░░░░ 30% work");
   expect(row(44)).toBe("ctx ████░░░░░ 40% · week ███░░░░░░ 30%  work");
-  expect(row(52)).toBe("ctx ████░░░░░░ 40% · week ███░░░░░░░ 30% (4d6h) work");
+  expect(row(50)).toBe("ctx ████░░░░░░ 40% · week ███░░░░░░░ 30% (4d) work");
+  expect(row(49)).not.toContain("(4d)");
   for (let width = 1; width <= 80; width++) expect(visibleWidth(row(width))).toBeLessThanOrEqual(width);
   resetAt = undefined;
   expect(row()).not.toMatch(/\(\d+[mhd]/);

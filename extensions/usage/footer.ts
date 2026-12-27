@@ -80,8 +80,8 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
      const hour = 3600000;
      if (remaining < hour) return ` (${Math.ceil(remaining / 60000)}m)`;
      const hours = Math.floor(remaining / hour);
-     if (remaining <= 24 * hour) return ` (${hours}h)`;
-     return ` (${Math.floor(hours / 24)}d${hours % 24}h)`;
+     if (remaining < 24 * hour) return ` (${hours}h)`;
+     return ` (${Math.floor(hours / 24)}d)`;
     })();
     const bar = (n: number, size: number, threshold?: number | null) => {
      const filled = Math.round(Math.max(0, Math.min(100, n)) / 100 * size);
