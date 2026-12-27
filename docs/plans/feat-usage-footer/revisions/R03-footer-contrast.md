@@ -1,0 +1,35 @@
+---
+artifact: revision
+r: 3
+date: 2026-12-27
+generated_by: sassy-plan@0.19.9
+status: open
+confirmed: true
+supersedes: []
+depends_on: []
+phases: [P1]
+commit: null
+---
+
+# R03 — Improve footer contrast
+
+## Asked
+
+> 3. The brightness is a little too low right now, almost unreadable
+
+## Shared context
+
+> 1. I'd not display the minutes until below 1 hour, to improve formatting
+> 2. For the countdown, I'd have one bar, with a separator or a slot in between, like you originally proposed, entire bar represents the total window, separation represents autocompaction (if enabled), configured autocompaction if configured and otherwise the default against the model
+> 3. The brightness is a little too low right now, almost unreadable
+
+## Items
+
+- **R03.1 — amend · P1.** Brighten the three monochrome rows using the theme, without changing other extension statuses.
+  - Superseded: D10's dim styling.
+
+## Interview
+
+- **R03-Q1.** Keep native dim or use the recommended brighter muted style? Contrast depends on the theme.
+  - Answer: “3. The brightness is a little too low right now, almost unreadable”
+  - Confirmed direction: The current dim style is almost unreadable. Increase brightness with the proposed theme-relative muted style, keeping the footer monochrome.

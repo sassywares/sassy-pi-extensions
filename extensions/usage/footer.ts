@@ -105,7 +105,7 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
     for (const candidate of candidates()) {
      if (visibleWidth(candidate) <= available) { usageText = candidate; break; }
     }
-    const rows = [fit(location, width), aligned(stats, clean(model), width), aligned(usageText, modeText, width)].map(row => theme.fg("dim", row));
+    const rows = [fit(location, width), aligned(stats, clean(model), width), aligned(usageText, modeText, width)].map(row => theme.fg("muted", row));
     const statuses = [...data.getExtensionStatuses().entries()].filter(([key]) => key !== "modes").sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => clean(value)).join(" ");
     if (statuses) rows.push(fit(statuses, width));
     return rows;
