@@ -10,15 +10,15 @@ A pi package containing the Sassywares extensions.
 
 This repo is the source of truth for the extensions. Do not keep separate copies under `~/.pi/agent/extensions/`; pi would load both and register duplicate tools and commands.
 
-The Sassy subagent roster is not here. It lives in [`sassy-agents`](https://github.com/sassywares/sassy-agents), which links its `pi/` directory into `~/.pi/agent/agents/`. This package owns the `subagent` tool, its discovery, and profile resolution; that repo owns the agents it dispatches.
+This package owns the `subagent` tool, discovery, and profile resolution. Sassy Skills owns the bundled roles and the rules for missing-only native wiring. Leave existing local definitions and legacy links alone when testing the bundle.
 
-The three repos split cleanly:
+The repos split cleanly:
 
 | Repo | Owns |
 |---|---|
 | `sassy-pi-extensions` | Tools and commands: auto-title, web search, handoff, subagent, modes. |
-| `sassy-agents` | The `scout`, `worker`, `reviewer`, and `validator` definitions and their profiles. |
-| `sassy-skills` | The skills that orchestrate agents through these tools. |
+| `sassy-skills` | Portable workflows and the five bundled `scout`, `worker`, `reviewer`, `simplifier`, and `validator` roles. |
+| `sassy-agents` | The older, separate distribution; existing definitions and profiles may still be in use. |
 
 ## Layout
 
@@ -85,11 +85,7 @@ One-off load without changing settings:
 pi -e ~/Documents/Workspace/Sassywares/sassy-pi-extensions
 ```
 
-To exercise `subagent` end to end you also need the roster linked:
-
-```bash
-~/Documents/Workspace/Sassywares/sassy-agents/scripts/install.sh
-```
+To exercise `subagent` end to end, use a disposable setup with bundled roles wired as described in [README.md](README.md#quick-start), or standalone fixture definitions for parser and profile tests.
 
 ## Branches: `main` only
 
@@ -97,23 +93,17 @@ To exercise `subagent` end to end you also need the roster linked:
 
 Provider choice is configuration, not a branch:
 
-- Every agent in `sassy-agents` declares a `profiles:` list — the model choices it can run on, one entry per provider.
-- Which profile a dispatch uses is decided at run time: the `subagent` tool's `profile` parameter, then `PI_SASSY_PROFILE`, then `sassy.profile` in settings, then the built-in default `deepseek`.
-- A project that wants another provider sets it once in its own settings file:
-
-  ```json
-  { "sassy": { "profile": "anthropic" } }
-  ```
-
-  `<project>/.pi/settings.json` overrides `~/.pi/agent/settings.json`, so a project opts into Anthropic (or anything else) without touching the package.
+- Only agents with a `profiles:` list use profile selection. Pinned definitions and unpinned bundled roles keep their existing behavior.
+- Which profile a profiled dispatch uses is decided at run time: the `subagent` tool's `profile` parameter, then `PI_SASSY_PROFILE`, then `sassy.profile` in settings, then the built-in default `deepseek`.
+- The existing merged settings read project above user. This is profile compatibility, not a private per-role settings surface. Keep concrete personal choices out of shared project configuration.
 
 Rules:
 
-- **Never reintroduce a provider branch.** Model choice belongs in agent frontmatter, not in git history.
+- **Never reintroduce a provider branch.** Preserve existing pins and profiles; don't add concrete model or provider choices to the bundled roles.
 - **The idle watchdog never fires while a tool runs, but a tool ceiling does.** `extensions/subagent/index.ts` tracks the set of in-flight `toolCallId`s from the child's `tool_execution_start`/`tool_execution_end` events (`nextToolsInFlight`: a duplicate start is harmless, an end for an unknown id is ignored, and `turn_end` clears the set because Pi awaits every tool before ending a turn, so a missed end cannot pause the watchdog for the rest of the run) and `watchdogTimeoutFor` picks the timer: the idle timeout (`PI_SUBAGENT_IDLE_TIMEOUT_MS`, default 2 min) when the set is empty, otherwise the tool ceiling (`PI_SUBAGENT_TOOL_TIMEOUT_MS`, default 30 min, `0` disables only the ceiling). Tools do not reliably have their own timeout (Pi's bash has none by default), so the ceiling is the backstop. The ceiling starts when the first tool begins, is not reset by tool output, and clears when the last tool ends; the full idle window then restarts. Abort and kill paths are unchanged. Telemetry records `watchdogPhase` (`"idle"`, `"tool"`, or `null` when not watchdog-killed).
 - **A missing profile is an error, never a fallback.** `resolveAgentModel` in `extensions/subagent/agents.ts` keeps that guarantee; do not soften it.
-- **The default stays OSS.** `DEFAULT_PROFILE` is `deepseek`; Anthropic is opt-in per project or per dispatch.
-- **Roster edits do not belong here.** Add or change an agent in `sassy-agents`.
+- **The default profile name is `deepseek`.** It affects model selection only for profiled definitions. A label in an individual result is not evidence that an unpinned definition used a profile.
+- **Bundled roster edits do not belong here.** Make those in `sassy-skills`.
 
 ## Adding an extension
 
@@ -127,7 +117,7 @@ Rules:
 - Edit files under `extensions/`.
 - To remove an extension, delete it, remove its entry from `pi.extensions`, and update the README.
 - Do not add a build step. Pi loads TypeScript directly with jiti.
-- Do not add agents, skills, prompts, or themes to this package. Agents live in `sassy-agents`; skills live in `sassy-skills`.
+- Do not add agents, skills, prompts, or themes to this package. The bundled roles and skills live in `sassy-skills`.
 
 ## Agent discovery and profiles
 
@@ -156,7 +146,7 @@ Rules enforced there:
 - `profiles:` and `model:` are mutually exclusive — pinning a model and offering profiles at once is a parse error.
 - A bad file is reported when its agent is dispatched; discovery keeps walking the directory.
 
-The roster's own `scripts/test-profiles.mjs` in `sassy-agents` imports this parser and checks it against the real roster plus malformed fixtures. Run it after changing discovery or parsing.
+When changing discovery or parsing, verify all three shapes and malformed definitions with disposable fixtures. Don't rely on a second checkout or modifying a user's native definitions to test the parser.
 
 ## Testing
 
@@ -167,9 +157,8 @@ There is no test runner. Verify manually:
 - `web_fetch` returns page text, and rejects `http://localhost:3000` and private IPs.
 - `/title`, `/title <text>`, automatic naming, and `PI_AUTO_TITLE=0`.
 - `/handoff <goal>` or `/handoff mode:review <goal>` opens an editable prompt; `/handoff mode:pipeline <goal>` sends it.
-- `subagent` runs a single task and a chain using `{previous}`, with the roster linked from `sassy-agents`.
-- A dispatch with `profile: "anthropic"` runs the Anthropic model shown in the run line, and the same dispatch with `profile: "nope"` fails with the available profile names.
-- `PI_SASSY_PROFILE=anthropic` and `{"sassy":{"profile":"anthropic"}}` in `<project>/.pi/settings.json` both select Anthropic without a parameter.
+- `subagent` runs a single task and a chain using `{previous}` against disposable definitions; a project-scope dispatch selects the intended project definition without changing any user definition.
+- A fixture dispatch with a known profile uses its declared model; the same dispatch with a missing profile fails with the available names. Check environment and merged-settings precedence only in disposable configuration.
 - `/modes` reports `sandbox-exec` or `bwrap`, and the footer badge matches.
 - The mode badge is right-aligned on its own footer line, and pi's directory/stats/model lines are unchanged.
 - In ask mode, `touch x` fails with `Operation not permitted`, while `git log` and `rg` still work.

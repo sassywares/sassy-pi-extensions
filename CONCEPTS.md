@@ -50,23 +50,23 @@ The timer that kills a subagent child after `PI_SUBAGENT_IDLE_TIMEOUT_MS` (defau
 
 ## Agent
 
-A Markdown file with `name` and `description` frontmatter, plus optional `tools`, `model`, and `thinking`. The body is the system prompt. Agents are discovered from `~/.pi/agent/agents/` and the nearest project `.pi/agents/`. Project agents take precedence over user agents with the same name. The Sassy roster is defined and versioned in [`sassy-agents`](https://github.com/sassywares/sassy-agents), not in this package.
+A Markdown file with `name` and `description` frontmatter, plus optional `tools`, `model`, `profiles`, and `thinking`. The body is the system prompt. Agents are discovered from Pi's user agent directory and the nearest project `.pi/agents/`. A definition's instructions do not enforce its tool permissions.
 
 ## Agent scope
 
-Where the `subagent` tool looks for agents: `user`, `project`, or `both`. Default is `both`. The Sassy roster is user-scoped, linked from `sassy-agents/pi/` into `~/.pi/agent/agents/`.
+Where the `subagent` tool looks for agents: `user` (the default), `project`, or `both`. In `both`, project agents take precedence over user agents with the same name. That lookup order does not authorize setup to add a competing definition.
 
 ## Profile
 
-A named model choice an agent declares in frontmatter, such as `deepseek` or `anthropic`. A dispatch selects a profile; the agent's entry supplies the model and thinking level for that provider. The `subagent` extension resolves the selection and never falls back to the default when the named profile is missing.
+A named model choice an agent can declare in frontmatter instead of a pin. For a profiled agent, the dispatch selects a profile that supplies the model and optional thinking level. The extension never falls back when that named profile is missing. Unpinned agents without profiles inherit the dispatcher's current model and thinking level.
 
 ## Roster
 
-The four Sassy agents — `scout`, `worker`, `reviewer`, `validator` — and the contract that they cover a unit of work end to end. The roster lives in `sassy-agents`; this package only dispatches it.
+The five roles bundled with [Sassy Skills](https://github.com/sassywares/sassy-skills): `scout`, `worker`, `reviewer`, `simplifier`, and `validator`. The skills ship the assets, setup offers missing native definitions, and this package can dispatch a registered definition.
 
 ## Grounding brief
 
-One file per repo or worktree, written by `scout` and read by every other agent in the run so discovery is not repeated. The contract is documented in [`sassy-agents/GROUNDING.md`](https://github.com/sassywares/sassy-agents/blob/main/GROUNDING.md).
+For bundled Sassy roles, a shared file under `/tmp/sassywares/grounding/`, written by scout and passed by path to downstream roles. Use the [Sassy Skills harness contract](https://github.com/sassywares/sassy-skills/blob/main/skills/sassy-setup/references/harness.md#temp-files) to validate freshness rather than reading a legacy path.
 
 ## Upstream derivation
 

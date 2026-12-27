@@ -4,7 +4,7 @@
 
 Sassy Pi Extensions is the Sassywares pi suite. It names each session from its first real turn, gives the agent `web_search` and `web_fetch` tools backed by Exa, carries context into a fresh session with `/handoff`, and runs bounded work in isolated subagents.
 
-The package is `@sassywares/pi-extensions`; the repo is `sassy-pi-extensions`. The `subagent` tool ships here; the roster it dispatches — `scout`, `worker`, `reviewer`, `validator` — lives in [`sassy-agents`](https://github.com/sassywares/sassy-agents).
+The package is `@sassywares/pi-extensions`; the repo is `sassy-pi-extensions`. It ships the `subagent` tool, not agent definitions. [Sassy Skills](https://github.com/sassywares/sassy-skills) bundles `scout`, `worker`, `reviewer`, `simplifier`, and `validator`.
 
 ## Contents
 
@@ -29,9 +29,9 @@ The package is `@sassywares/pi-extensions`; the repo is `sassy-pi-extensions`. T
 
 - **Zero config where it matters.** Exa runs through its public MCP endpoint; titles use the model you are already talking to; `/handoff` uses the current session's model.
 - **Native surfaces.** Titles use pi's own session name, so they show up in the session picker, footer, and terminal title. Search, fetch, and subagents are ordinary tools the model can call.
-- **Safe by default.** `web_fetch` blocks localhost, private network addresses, and URLs with embedded credentials. Subagents run in isolated pi processes with the tools their agent file allows.
+- **Separate child contexts.** Subagents run in separate Pi processes. Context isolation does not enforce read-only access; see [Security](#security).
 - **Opt out, not opt in.** Auto-titling stops with one environment variable. Manual titles always win.
-- **Composable with `sassy-skills`.** `sassy-cycle`, `sassy-debug`, and `sassy-handoff` are built around the `subagent` and `/handoff` extensions.
+- **Composable with Sassy Skills.** The skills use the running harness's documented delegation capabilities. This package provides one such surface for Pi.
 - **Small.** No background servers. Host-provided dependencies only.
 
 ## Quick start
@@ -57,19 +57,14 @@ git clone https://github.com/sassywares/sassy-pi-extensions.git
 pi install ./sassy-pi-extensions
 ```
 
-The `subagent` tool ships with no agents. Install the roster from [`sassy-agents`](https://github.com/sassywares/sassy-agents):
-
-```bash
-git clone https://github.com/sassywares/sassy-agents.git
-./sassy-agents/scripts/install.sh
-```
+To use the bundled Sassy roles, follow [Sassy Skills installation](https://github.com/sassywares/sassy-skills#installation), then ask Sassy Setup to inspect and wire any missing native definitions. Installing the skills delivers the role assets; it does not register them with Pi. Setup previews additions and never replaces a same-named definition. Existing users of the separate `sassy-agents` distribution can keep their current definitions, profiles, and links while evaluating the bundle. Don't install a second copy over them or mix the old roster's grounding paths with the bundled workflow.
 
 Reload pi (`/reload`) and confirm:
 
 - `web_search` and `web_fetch` are available to the model.
 - The session gets a title after the first assistant turn, and `/title` is registered.
 - `/handoff` is registered.
-- The `subagent` tool lists the Sassy agents.
+- The `subagent` tool resolves the intended definition from the scope you wired. A project-only role is not visible in the default user scope.
 
 To try the package without changing settings:
 
@@ -124,25 +119,19 @@ The `subagent` tool spawns a separate `pi` process per invocation, so each task 
 - **parallel** — `{ tasks: [{ agent, task }, …] }`
 - **chain** — `{ chain: [{ agent, task }, …] }`, with `{previous}` replaced by the prior result
 
-Agent definitions are Markdown files under `~/.pi/agent/agents/` and the nearest project `.pi/agents/`. Project agents override user agents with the same name. This package supplies the tool and its parsing; the roster itself lives in [`sassy-agents`](https://github.com/sassywares/sassy-agents), which documents each agent's role, tools, and models, and links them into place with `scripts/install.sh`.
+Agent definitions are Markdown files under Pi's user agent directory (normally `~/.pi/agent/agents/`) and the nearest project `.pi/agents/`. The tool defaults to `agentScope: "user"`; request `"project"` for project-only discovery or `"both"` to include both. In `both`, a matching project definition takes precedence. That is tool behavior, not permission for Sassy Setup to shadow an existing role; the skills require the intended canonical definition.
 
-Every agent declares a `profiles:` list, so one roster runs on more than one provider. A dispatch picks a profile — a named model choice — and the child process starts on that profile's model.
+An agent with a `model` pin uses that pin; an unpinned agent with no `profiles:` list inherits the dispatcher's current model and thinking level. The bundled Sassy roles do not declare profiles. An agent you already use may declare `profiles:` instead of a pin. Each profile is a named choice of model and optional thinking level.
 
-Pick a profile three ways, highest precedence first:
+For agents that declare profiles, selection takes the first of:
 
 1. The tool call: `{ agent: "worker", task: "…", profile: "anthropic" }`. Individual `tasks[]` and `chain[]` entries accept `profile` too.
 2. An environment variable: `PI_SASSY_PROFILE=anthropic`.
-3. A project setting in `.pi/settings.json`, which is where a project opts in once for everyone:
+3. The effective `sassy.profile` setting (project overrides user), then the default profile name `deepseek`. Keep personal choices out of shared project settings; this setting is not the Sassy Skills guided role-model workflow.
 
-   ```json
-   { "sassy": { "profile": "anthropic" } }
-   ```
+A requested profile missing from a profiled agent is an error naming the profiles it does define; resolution does not fall back to another profile. The individual result can show a launch model and profile label. The label may reflect the dispatch default even for an unpinned role whose model was inherited, so it does not prove a profile supplied the model. Aggregate chain and parallel summaries do not identify a single model.
 
-   Project settings override `~/.pi/agent/settings.json`; with neither set, the default profile is `deepseek`.
-
-A profile an agent does not define is an error naming the ones it does — it never falls back to the default provider. The run footer shows the model and, in parentheses, the profile it came from.
-
-Every subagent reads the same grounding brief instead of re-exploring the repo. See the roster's [GROUNDING.md](https://github.com/sassywares/sassy-agents/blob/main/GROUNDING.md) for its location, freshness check, and wait rule.
+For bundled Sassy Skills roles, pass the scout's grounding-file path rather than its contents. The [Sassy Skills harness reference](https://github.com/sassywares/sassy-skills/blob/main/skills/sassy-setup/references/harness.md#temp-files) defines the `/tmp/sassywares/grounding/` path, freshness checks, and bounded wait.
 
 Parallel dispatch defaults to two concurrent subagents. A three-worker MiniMax M3.1 Flash batch showed stream stalls and request timeouts under load; DeepSeek Flash was fine with four. Raise the limit with `PI_SUBAGENT_CONCURRENCY` for a DeepSeek-only dispatch.
 
@@ -179,20 +168,13 @@ A backend is only trusted after it proves both halves of the contract: reads ins
 | `EXA_API_KEY` | unset | Use the direct Exa API instead of the public Exa MCP endpoint. |
 | `PI_MODES_BASH` | `auto` | Set to `off` to skip backend detection. Ask mode then runs without bash. |
 | `PI_MODES_ASK_TOOLS` | unset | Comma-separated extra tool names to allow in ask mode. |
-| `PI_SASSY_PROFILE` | `deepseek` | Profile subagents run: the model each agent declares under that name. Overridden by the `profile` parameter, overrides `sassy.profile` in settings. |
+| `PI_SASSY_PROFILE` | unset | Profile selection for definitions with `profiles:`. Below the `profile` parameter and above the `sassy.profile` setting. |
 | `PI_SUBAGENT_CONCURRENCY` | `2` | Maximum parallel subagent processes. DeepSeek Flash handled 4; MiniMax M3.1 Flash stalled with 3. |
 | `PI_SUBAGENT_IDLE_TIMEOUT_MS` | `120000` | Kill a subagent after this many milliseconds with no stdout/stderr events while no tool is executing (a running tool pauses it). Set to `0` to disable. |
 | `PI_SUBAGENT_TOOL_TIMEOUT_MS` | `1800000` | Kill a subagent when a tool phase (one or more tools in flight) runs this many milliseconds without finishing. Output during the tool does not reset it. Set to `0` to disable only this ceiling. |
 | `PI_SUBAGENT_TELEMETRY` | `~/.pi/agent/subagent-runs.jsonl` | Telemetry JSONL path, or `0`/`off` to disable. |
 
-The subagent profile can also be set in settings, which is how a project selects a provider for everyone working in it:
-
-```json
-// <project>/.pi/settings.json
-{ "sassy": { "profile": "anthropic" } }
-```
-
-Precedence: `profile` parameter, `PI_SASSY_PROFILE`, project settings, user settings, then `deepseek`.
+For existing profiled definitions, see [Subagent](#subagent) for the precedence. The setting cannot pin or change the bundled unprofiled roles.
 
 ## Security
 
@@ -201,7 +183,7 @@ Extensions run inside the pi process with the same OS permissions as pi. Review 
 - `web_fetch` is designed for public web pages, not for reaching services on your machine or local network.
 - `auto-title` sends a short transcript of the opening turns to the model already selected for the session. Provider terms and data handling apply.
 - `/handoff` sends the conversation and your goal to the current model to generate the continuation prompt.
-- `subagent` starts additional pi processes. Their permissions match the tools allowed by their agent file and the pi process that spawned them.
+- `subagent` starts additional Pi processes, not an OS sandbox. An explicit `tools:` list is passed to the child; without one, the child gets Pi's default tools, not the caller's selected tool list. The bundled roles rely on instructions unless the running harness applies separate restrictions.
 - `modes` ask mode denies local filesystem writes through the OS sandbox described above. It does not restrict network access, so a sandboxed command can still change remote state if it can authenticate. Work mode has no restrictions.
 - No credentials are stored by this package. `EXA_API_KEY` is read from the environment at call time.
 
@@ -253,7 +235,7 @@ pi install ~/Documents/Workspace/Sassywares/sassy-pi-extensions
 
 Local installs are read in place — no copy, no build step. After changing an extension, run `/reload` in pi.
 
-Agent definitions live in [`sassy-agents`](https://github.com/sassywares/sassy-agents); edit them there and link the roster with its `scripts/install.sh`.
+The bundled Sassy role definitions are maintained in [Sassy Skills](https://github.com/sassywares/sassy-skills). For dispatch development, use a disposable agent directory and avoid changing an existing installation.
 
 Do not also keep copies under `~/.pi/agent/extensions/`; pi would load both and register duplicate tools and commands.
 
@@ -270,7 +252,7 @@ Manual checks after a change:
 - `/title`, `/title <text>`, and automatic naming with `PI_AUTO_TITLE` unset.
 - `PI_AUTO_TITLE=0` starts a session without a generated title.
 - `/handoff <goal>` opens an editable prompt.
-- `subagent` with a single agent, and a chain using `{previous}`. The roster comes from `sassy-agents`; its own `scripts/test-profiles.mjs` covers agent parsing and profile resolution.
+- `subagent` with a single agent and a chain using `{previous}`. Check user and project lookup in a disposable fixture; check inherited, pinned, and profiled definitions separately.
 
 ## Releasing
 
@@ -293,9 +275,7 @@ The workflow skips publishing if the tag's version is already on npm. A new trus
 
 ## Model profiles
 
-Profiles are declared by agents, not by this package. Each roster file in [`sassy-agents`](https://github.com/sassywares/sassy-agents) lists one entry per provider, and the `subagent` extension resolves the selection at dispatch time. Provider choice never lives in git history, so there is no second branch to sync and no provider-specific release.
-
-The default is `deepseek`. A profile an agent does not define is an error naming the ones it does — never a silent fallback. Add or change a profile in the roster repo, then run its `scripts/test-profiles.mjs`, which exercises this extension's parser and resolution order against the real roster plus malformed fixtures.
+Profiles are optional and declared by an agent, not supplied by the extension or the Sassy Skills bundle. The `deepseek` default is a **profile name**. It affects model selection only when the definition offers profiles; it does not select a provider for unpinned bundled roles. A missing named profile is an error, not a fallback. A native `model` pin and a `profiles:` list are mutually exclusive. There is no provider-specific release or branch.
 
 Prereleases still get their own channel: the workflow derives the npm dist-tag from the version, so `0.4.0-beta.1` publishes under `beta` and never becomes `latest`.
 
