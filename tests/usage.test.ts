@@ -29,12 +29,12 @@ describe("context pressure", () => {
  });
 });
 
-test("footer styles all main rows with muted and leaves statuses separate", () => {
+test("footer styles all main rows with dim and leaves statuses separate", () => {
  const calls: [string, string][] = [];
  const data = { getGitBranch: () => "main", getExtensionStatuses: () => new Map([["modes", "work"], ["other", "ready"]]) } as any;
  const footer = createUsageFooter(ctx(), { fg: (token: string, text: string) => { calls.push([token, text]); return `<${token}>${text}</${token}>`; } } as any, data, () => ({}), () => "work", () => { throw Error("fallback"); });
  const rows = footer.render(80);
- expect(calls.map(([token]) => token)).toEqual(["muted", "muted", "muted"]);
+ expect(calls.map(([token]) => token)).toEqual(["dim", "dim", "dim"]);
  expect(rows.slice(0, 3)).toEqual(calls.map(([token, text]) => `<${token}>${text}</${token}>`));
  expect(rows[2]).toContain("ctx ████░░░░ ░░ 40%");
  expect(rows.slice(3)).toEqual(["ready"]);

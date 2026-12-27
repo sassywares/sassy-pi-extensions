@@ -31,6 +31,7 @@ Show context pressure and the active provider’s session allowance at a glance 
 - D18: R03 supersedes D10 on brightness only. Style all three footer rows with the brighter monochrome Pi `muted` theme token rather than `dim`. Preserve other extensions’ statuses.
 - D19: R04 — Show only the largest applicable unit: whole days from 24h, whole hours from 1h, otherwise minutes. Retain expiry and nonzero minute handling. Supersedes the multi-unit presentation in D17.
 - D20: R05 — Use one plain space instead of the pipe in the existing threshold slot without changing bar geometry or compaction logic. Refines D16 without changing the threshold calculation or position.
+- D21: R07 supersedes D18 on brightness. Use Pi’s original monochrome `dim` style for all three footer rows. Do not change extension statuses, mode behavior, or the countdown.
 
 ## Constraints
 - Pi TUI display for the current user and active account. No provider or model tokens, account identifiers or credentials in rendered usage data or logs. Use existing authorized provider access only; do not forward credentials across providers. No changes to Pi settings, permissions, model limits, or transport.
@@ -109,3 +110,4 @@ Show context pressure and the active provider’s session allowance at a glance 
 | R03 | 2026-12-27 | amend | P1 | Brighter monochrome footer | applied |
 | R04 | 2026-12-28 | amend | P2 | Show one reset unit | applied |
 | R05 | 2026-12-28 | amend | P1 | Separate the context segments with a space | applied |
+| R07 | 2026-12-28 | amend | P1 | Restore dim footer styling | open |
