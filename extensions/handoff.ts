@@ -23,7 +23,7 @@ const SYSTEM_PROMPT = `You are a context transfer assistant. Given a conversatio
 3. States the next task clearly, based on the user's goal
 4. Is self-contained - the new thread must be able to proceed without the old conversation
 
-If the user's goal names a plan file and a phase, make the plan path and phase explicit, and end with the exact follow-up command to run them (for example: run /skill:sassy-work <plan> phase:<n>).
+If the user's goal names a plan file and a phase, preserve the exact path and phase. If the goal explicitly requests only that phase, suggest /skill:sassy-work <plan> mode:phase phase:<n> only if sassy-work is available in the target session. If it explicitly requests remaining work, preserve that intent rather than limiting it to one phase. If the scope is ambiguous, ask the user to clarify instead of assuming. Never assume sassy-work or any other capability is installed in the target session: make any skill command conditional on availability, and provide a standalone instruction to use the plan and phase if unavailable. Do not submit or execute anything automatically.
 
 Format your response as the prompt itself. No preamble. Example shape:
 
@@ -36,7 +36,7 @@ Files involved:
 - path/to/file.ts - what matters there
 
 ## Task
-[Clear description of what to do next, including the exact command to run]`;
+[Clear description of what to do next, with a conditional command only where appropriate]`;
 
 function entryToMessage(entry: SessionEntry): AgentMessage | undefined {
 	if (entry.type === "message") {

@@ -161,7 +161,7 @@ There is no test runner. Verify manually:
 - `web_search` works with and without `EXA_API_KEY`.
 - `web_fetch` returns page text, and rejects `http://localhost:3000` and private IPs.
 - `/title`, `/title <text>`, automatic naming, and `PI_AUTO_TITLE=0`.
-- `/handoff <goal>` opens an editable prompt in a new session for manual submission; mode-like text is part of the goal, not a command option.
+- `/handoff <goal>` opens an editable prompt in a new session for manual submission; mode-like text is part of the goal, not a command option. Check single-phase, remaining-work and ambiguous plan goals, including a target without `sassy-work`. `bun test tests/handoff.test.ts` exercises the command offline with a fake completion.
 - `subagent` runs a single task and a chain using `{previous}` against disposable definitions; a project-scope dispatch selects the intended project definition without changing any user definition.
 - A fixture dispatch with a known profile uses its declared model; the same dispatch with a missing profile fails with the available names. Check environment and merged-settings precedence only in disposable configuration.
 - `/modes` reports `sandbox-exec` or `bwrap`, and the footer's right-aligned mode matches.
