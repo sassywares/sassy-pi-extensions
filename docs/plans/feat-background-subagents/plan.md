@@ -155,4 +155,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R02](revisions/R02-working-glyph.md) | 2026-12-28 | amend | P2 | Restore the native working glyph colour | applied |
 | [R03](revisions/R03-idle-spacing.md) | 2026-12-28 | amend | P2 | Preserve native idle spacing | applied |
 | [R04](revisions/R04-compact-widget.md) | 2026-12-28 | amend | P2 | Simplify the default sub-agent monitor (A) | applied |
-| [R05](revisions/R05-inline-selection.md) | 2026-12-28 | gap | P2 | Navigate the existing widget directly | open |
+| [R05](revisions/R05-inline-selection.md) | 2026-12-28 | gap | P2 | Navigate the existing widget directly | applied |

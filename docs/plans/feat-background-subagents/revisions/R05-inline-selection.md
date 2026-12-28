@@ -3,12 +3,12 @@ artifact: revision
 r: 5
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 844405ec363625ab2f81f1f7d9104d801a0f7142
 ---
 
 # R05 — Select a worker directly in the existing live widget
@@ -28,3 +28,8 @@ commit: null
 ## Items
 
 - **R05.1 — gap · P2.** D11 says “From an empty editor ↓ selects the live list, ↑/↓ navigates, Enter opens the selected conversation, and Esc returns to main.” Currently ↓ opens a second live-only picker via show(ctx, true). Select and navigate the actual widget rows, opening only the chosen conversation on Enter. Keep /agents for session history and explicit cancellation. Removal of inspection is a fallback only if direct selection proves impossible.
+
+## Recorded
+
+- **R05.1 — fixed.** Closed the D11 gap by selecting live workers directly in the existing widget; no plan text was superseded.
+- Keyboard handling preserves normal editor input, stale cancellation cannot target another worker, and the confirmation prompt fits narrow widths. Eight focused UI tests passed.
