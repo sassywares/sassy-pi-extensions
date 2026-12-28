@@ -1,0 +1,135 @@
+import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { matchesKey, truncateToWidth, wrapTextWithAnsi, visibleWidth } from "@earendil-works/pi-tui";
+import { isLiveAgent as live, type AgentRow } from "./history.js";
+
+const clean = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+const clip = (value: string, width: number) => truncateToWidth(clean(value), Math.max(0, width));
+const count = (n: number) => n < 1000 ? String(n) : n < 1_000_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
+const elapsed = (row: AgentRow) => `${Math.max(0, Math.floor(((row.endedAt ?? Date.now()) - row.startedAt) / 1000))}s`;
+const label = (row: AgentRow) => `${row.role} #${row.id.slice(0, 8)}`;
+const summary = (row: AgentRow, frame: number, width: number) => {
+  const icon = live(row) ? ["◐", "◓", "◑", "◒"][frame % 4] : "●";
+  let prefix = `${icon} ${row.status} ${label(row)}`;
+  let suffix = ` · ↑${count(row.input)} ↓${count(row.output)} · ${elapsed(row)}`;
+  if (visibleWidth(clean(prefix + suffix)) > width) {
+    prefix = `${icon} ${row.status.slice(0, 3)} #${row.id.slice(0, 8)}`;
+    suffix = ` ↑${count(row.input)} ↓${count(row.output)} ${elapsed(row)}`;
+  }
+  const room = Math.max(0, width - visibleWidth(clean(prefix + suffix)) - 3);
+  return clip(`${prefix}${room ? ` · ${clip(row.activity, room)}` : ""}${suffix}`, width);
+};
+const visualLines = (row: AgentRow, width: number) => row.lines.flatMap(line => line.split(/\r?\n/).flatMap(part => wrapTextWithAnsi(clean(part), Math.max(1, width))));
+
+export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel: (id: string) => void): void {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let frame = 0;
+  let open = false;
+  const offsets = new Map<string, number>();
+  let refreshView: (() => void) | undefined;
+
+  pi.on("session_start", (_event, ctx) => {
+    offsets.clear();
+    if (ctx.mode !== "tui") return;
+    const prior = ctx.ui.getEditorComponent();
+    const factory: NonNullable<typeof prior> = (tui, theme, keys) => {
+      const editor = prior ? prior(tui, theme, keys) : new CustomEditor(tui, theme, keys);
+      const handle = editor.handleInput.bind(editor);
+      editor.handleInput = (data: string) => {
+        const state = editor as typeof editor & { focused?: boolean; capturesViewportInput?: boolean };
+        if (state.focused !== false && state.capturesViewportInput !== true && editor.getText() === "" && matchesKey(data, "down") && list().some(live)) {
+          void show(ctx);
+          return;
+        }
+        handle(data);
+      };
+      return editor;
+    };
+    ctx.ui.setEditorComponent(factory);
+    const refresh = () => {
+      frame++;
+      const rows = list().filter(live);
+      if (rows.length) {
+        ctx.ui.setWidget("subagent-monitor", (tui) => ({
+          render(width) { return [clip(`Agents: ${rows.filter(row => row.status === "running").length} running · ${rows.filter(row => row.status === "queued").length} queued · ↓ inspect · /agents`, width), ...rows.map(row => summary(row, frame, width))]; },
+          invalidate() {},
+        }));
+      } else ctx.ui.setWidget("subagent-monitor", undefined);
+      refreshView?.();
+    };
+    refresh();
+    timer = setInterval(refresh, 500);
+    cleanup = () => {
+      if (timer) clearInterval(timer);
+      timer = undefined;
+      ctx.ui.setWidget("subagent-monitor", undefined);
+      if (ctx.ui.getEditorComponent() === factory) ctx.ui.setEditorComponent(prior);
+      refreshView = undefined;
+    };
+  });
+  let cleanup: (() => void) | undefined;
+  pi.on("session_shutdown", () => { cleanup?.(); cleanup = undefined; });
+  pi.registerCommand("agents", { description: "Inspect and cancel subagents", handler: async (_args, ctx) => { if (ctx.mode === "tui") await show(ctx); } });
+
+  async function show(ctx: ExtensionContext): Promise<void> {
+    if (open) return;
+    open = true;
+    let selected = 0;
+    let selectedId: string | undefined;
+    let conversation: string | undefined;
+    let confirming: string | undefined;
+    try {
+      await ctx.ui.custom<void>((tui, _theme, _keys, done) => {
+        refreshView = () => tui.requestRender();
+        let viewWidth = 80;
+        return {
+          invalidate() {},
+          dispose() { refreshView = undefined; },
+          render(width: number) {
+            viewWidth = width;
+            const rows = list();
+            if (selectedId) {
+              const index = rows.findIndex(row => row.id === selectedId);
+              if (index >= 0) selected = index;
+            }
+            selected = Math.max(0, Math.min(selected, rows.length - 1));
+            selectedId = rows[selected]?.id;
+            const height = Math.max(1, tui.terminal.rows - 4);
+            if (conversation) {
+              const row = rows.find(item => item.id === conversation);
+              if (!row) return [clip("Agent no longer available · Esc back", width)];
+              const lines = visualLines(row, width);
+              const max = Math.max(0, lines.length - height);
+              const offset = Math.min(offsets.get(row.id) ?? max, max);
+              if (offsets.has(row.id)) offsets.set(row.id, offset);
+              return [clip(`${label(row)} · ${row.status} · Esc list · ↑↓ scroll`, width), ...lines.slice(offset, offset + height)];
+            }
+            const heading = confirming ? "Cancel this agent? y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
+            const start = Math.max(0, Math.min(selected - height + 1, rows.length - height));
+            return [clip(heading, width), ...(rows.length ? rows.slice(start, start + height).map((row, i) => `${start + i === selected ? ">" : " "} ${summary(row, frame, Math.max(0, width - 2))}`) : [clip("No agents in this session", width)])];
+          },
+          handleInput(data: string) {
+            const rows = list();
+            if (confirming) {
+              if (data === "y" || data === "Y") { const row = rows.find(item => item.id === confirming); if (row && live(row)) cancel(row.id); confirming = undefined; }
+              else if (data === "n" || matchesKey(data, "escape")) confirming = undefined;
+            } else if (matchesKey(data, "escape")) {
+              done();
+            } else if (conversation) {
+              const row = rows.find(item => item.id === conversation);
+              if (row && (matchesKey(data, "up") || matchesKey(data, "down"))) {
+                const height = Math.max(1, tui.terminal.rows - 4);
+                const max = Math.max(0, visualLines(row, viewWidth).length - height);
+                const next = Math.max(0, Math.min(max, (offsets.get(row.id) ?? max) + (matchesKey(data, "up") ? -1 : 1)));
+                if (next === max) offsets.delete(row.id); else offsets.set(row.id, next);
+              }
+            } else if (matchesKey(data, "up") || matchesKey(data, "down")) {
+              selected = Math.max(0, Math.min(rows.length - 1, selected + (matchesKey(data, "up") ? -1 : 1))); selectedId = rows[selected]?.id;
+            } else if (matchesKey(data, "enter") && rows[selected]) conversation = rows[selected].id;
+            else if (data === "x" && rows[selected] && live(rows[selected])) confirming = rows[selected].id;
+            tui.requestRender();
+          },
+        };
+      });
+    } finally { open = false; refreshView = undefined; }
+  }
+}

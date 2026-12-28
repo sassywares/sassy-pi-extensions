@@ -11,6 +11,8 @@ fs.writeFileSync(path.join(process.cwd(), name + ".started"), task);
 const timer = setInterval(() => {
   if (!fs.existsSync(path.join(process.cwd(), name + ".release"))) return;
   clearInterval(timer);
-  console.log(JSON.stringify({type:"message_end",message:{role:"assistant",content:[{type:"text",text:"output-" + name}],stopReason:name.startsWith("fail") ? "error" : "stop",errorMessage:name.startsWith("fail") ? "fixture failure" : undefined}}));
+  console.log(JSON.stringify({type:"message_end",message:{role:"assistant",content:[{type:"text",text:"first-" + name}],usage:{input:10,output:3}}}));
+  console.log(JSON.stringify({type:"message_update",assistantMessageEvent:{type:"text_delta",delta:"output-" + name}}));
+  console.log(JSON.stringify({type:"message_end",message:{role:"assistant",content:[{type:"text",text:"output-" + name}],usage:{input:5,output:2},stopReason:name.startsWith("fail") ? "error" : "stop",errorMessage:name.startsWith("fail") ? "fixture failure" : undefined}}));
   process.exit(0);
 }, 10);

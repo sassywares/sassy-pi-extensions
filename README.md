@@ -137,6 +137,8 @@ For bundled Sassy Skills roles, pass the scout's grounding-file path rather than
 
 In the interactive TUI, dispatches default to background: after validation and authorization the tool returns a job ID, and one eventual outcome is delivered to the originating chat. Yield without polling and wait for successful completion before dependent work. Set `background: false` to wait inline; non-interactive callers always wait inline. Parallel results are aggregated once, and a chain stops on failure.
 
+In the TUI, a live monitor shows separate queued and running counts and workers with status, activity, elapsed time, and cumulative reported input/output tokens. With an empty editor and no autocomplete capture, press Down to inspect; `/agents` also opens the session list, including finished workers. Use Up/Down to select, Enter to open a worker's wrapped transcript, Up/Down to scroll visual lines, and Esc to return directly to chat. In the list, `x` then `y` cancels the selected queued or running worker; `n` or Esc declines. Workers of the same role are distinguished by ID. The monitor, transcript history, and per-worker scroll positions are session-scoped and not persisted; token counts depend on child-reported usage. Plain Ctrl+B is not intercepted. The editor hook composes the editor installed at session start, but an extension that replaces the editor afterward must compose the existing factory itself; `/agents` remains available. Editors that do not expose focus or viewport capture cannot communicate those states to the hook.
+
 The session shares a FIFO concurrency budget of three child processes across dispatches; excess work queues. `PI_SUBAGENT_CONCURRENCY` changes the limit; parallel batches remain limited to eight tasks. Provider capacity varies. Session switches and forks warn when work is live where confirmation is available; shutdown cancels queued and running work and suppresses late delivery to another session. Jobs do not persist across sessions.
 
 A watchdog kills a subagent when it emits no output for two minutes, which catches provider streams that hang after a partial response. It is paused while any tool is executing (tracked as the set of in-flight tool call ids from the child's `tool_execution_start` and `tool_execution_end` events, so parallel tool calls count and a turn boundary clears any missed end), because a silent tool such as a long test run is not a hang; while tools run, a separate, much longer ceiling (30 minutes) bounds the tool phase instead, since Pi's bash has no default timeout and tool output does not reset it. Once no tool is running, the full idle window restarts. On cancellation or watchdog termination, POSIX cleanup snapshots descendants before signalling them and the child process group, then sends a bounded delayed kill; Windows uses `taskkill /T /F`. Cleanup is best-effort and cannot catch descendants created after the snapshot. Completed runs append one JSON line to `~/.pi/agent/subagent-runs.jsonl` with model, profile, thinking level, wall time, model time, tool time, turns, error turns, retries, token usage, cost, and the watchdog outcome (`watchdogKilled`, plus `watchdogPhase`: `idle`, `tool`, or `null`). Use it to compare models instead of reconstructing runs from session files.
@@ -218,6 +220,8 @@ sassy-pi-extensions/
 │   │   ├── footer.ts
 │   │   └── index.ts
 │   └── subagent/
+│       ├── agent-ui.ts
+│       ├── history.ts
 │       ├── agents.ts
 │       ├── index.ts
 │       └── jobs.ts
@@ -271,6 +275,7 @@ Manual checks after a change:
 - `/handoff <goal>` opens an editable prompt.
 - `subagent` with a single agent and a chain using `{previous}`. Check user and project lookup in a disposable fixture; check inherited, pinned, and profiled definitions separately.
 - Start a long background worker, chat and interrupt an unrelated response, then verify its outcome arrives once. Check shared concurrency and queueing, inline and print results, and session-switch cancellation. Enter Ask while work runs: verify the warning, blocked launches, paused queue and continuing worker; return to Work to resume.
+- Inspect concurrent same-role workers in the monitor; cancel one queued and one running worker and verify siblings finish. Check status and per-worker usage, transcript scrolling, finished rows via `/agents`, draft and focus preservation, and unchanged Ctrl+B behavior.
 
 ## Releasing
 

@@ -15,6 +15,8 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { JobScheduler } from "./jobs.ts";
+import { AgentHistory, type AgentRow } from "./history.ts";
+import { installAgentUI } from "./agent-ui.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -298,6 +300,7 @@ interface SingleResult {
 	stopReason?: string;
 	errorMessage?: string;
 	step?: number;
+	status?: "completed" | "failed" | "cancelled" | "timeout";
 }
 
 interface SubagentDetails {
@@ -409,6 +412,7 @@ async function runSingleAgent(
 	signal: AbortSignal | undefined,
 	onUpdate: OnUpdateCallback | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
+	row: AgentRow,
 ): Promise<SingleResult> {
 	const validation = validateAgent(agents, agentName, task, dispatchDefaults, step);
 	if (validation) return validation;
@@ -485,6 +489,7 @@ async function runSingleAgent(
 			let idleTimer: ReturnType<typeof setTimeout> | undefined;
 			let toolTimer: ReturnType<typeof setTimeout> | undefined;
 			let toolsInFlight: ReadonlySet<string> = new Set();
+			let streamingIndex = -1;
 
 			const settle = (code: number) => {
 				if (settled) return;
@@ -549,6 +554,20 @@ async function runSingleAgent(
 					return;
 				}
 
+				if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
+					const delta = event.assistantMessageEvent.delta;
+					if (typeof delta === "string") {
+						if (streamingIndex < 0) streamingIndex = row.lines.push("") - 1;
+						row.lines[streamingIndex] += delta;
+					}
+				}
+				if (event.type === "tool_execution_start") {
+					row.activity = `Tool: ${event.toolName ?? "running"}`;
+					row.lines.push(`Tool: ${event.toolName ?? "unknown"} ${JSON.stringify(event.args ?? {})}`);
+				} else if (event.type === "tool_execution_end") {
+					row.activity = "Thinking";
+					if (event.result) row.lines.push(`Tool result: ${JSON.stringify(event.result)}`);
+				}
 				const nextInFlight = nextToolsInFlight(toolsInFlight, event);
 				if (nextInFlight !== toolsInFlight) {
 					const previousCount = toolsInFlight.size;
@@ -563,10 +582,17 @@ async function runSingleAgent(
 
 					if (msg.role === "assistant") {
 						currentResult.usage.turns++;
+						row.activity = "Thinking";
+						for (const part of msg.content) {
+							if (part.type === "text" && (streamingIndex < 0 || !row.lines[streamingIndex])) row.lines.push(part.text);
+						}
+						streamingIndex = -1;
 						const usage = msg.usage;
 						if (usage) {
 							currentResult.usage.input += usage.input || 0;
 							currentResult.usage.output += usage.output || 0;
+							row.input = currentResult.usage.input;
+							row.output = currentResult.usage.output;
 							currentResult.usage.cacheRead += usage.cacheRead || 0;
 							currentResult.usage.cacheWrite += usage.cacheWrite || 0;
 							currentResult.usage.cost += usage.cost?.total || 0;
@@ -585,6 +611,7 @@ async function runSingleAgent(
 
 				if (event.type === "tool_result_end" && event.message) {
 					currentResult.messages.push(event.message as Message);
+					row.lines.push(`Tool result: ${JSON.stringify(event.message.content ?? event.message)}`);
 					const toolDuration = (event.message as Message & { durationMs?: number }).durationMs;
 					if (typeof toolDuration === "number") toolMs += toolDuration;
 					emitUpdate();
@@ -629,6 +656,7 @@ async function runSingleAgent(
 		}));
 
 		currentResult.exitCode = exitCode;
+		if (watchdogKilled) row.status = "timeout";
 		if (wasAborted) throw new Error("Subagent was aborted");
 		return currentResult;
 	} catch (error) {
@@ -721,6 +749,8 @@ const SubagentParams = Type.Object({
 
 export default function (pi: ExtensionAPI) {
 	let scheduler = new JobScheduler(MAX_CONCURRENCY);
+	let history = new AgentHistory();
+	installAgentUI(pi, () => history.list(), (id) => history.cancel(id));
 	let outbox: string[] = [];
 	const flush = (ctx: { isIdle(): boolean }) => {
 		if (scheduler.isClosed || !ctx.isIdle() || outbox.length === 0) return;
@@ -750,6 +780,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_before_fork", warn);
 	pi.on("session_shutdown", () => { scheduler.shutdown(); outbox = []; activity(); });
 	pi.on("session_start", () => {
+		history = new AgentHistory();
 		if (scheduler.isClosed) scheduler = new JobScheduler(MAX_CONCURRENCY);
 		scheduler.setPaused(mode === "ask");
 		lastActivity = "";
@@ -854,12 +885,30 @@ export default function (pi: ExtensionAPI) {
 			const dispatchController = new AbortController();
 			const dispatchSignal = !background && signal ? AbortSignal.any([signal, dispatchController.signal]) : dispatchController.signal;
 			const runScheduled = async (defaults: DispatchDefaults, agent: string, task: string, cwd: string | undefined, step: number | undefined, onChildUpdate: OnUpdateCallback | undefined, details: (results: SingleResult[]) => SubagentDetails) => {
+				const { row, controller } = history.create(agent, task);
+				const childSignal = AbortSignal.any([dispatchSignal, controller.signal]);
 				const promise = owner.run(async (sessionSignal) => {
+					row.status = "running";
+					row.activity = "Thinking";
 					if (scheduler === owner) activity();
-					return runSingleAgent(owner, ctx.cwd, defaults, agents, agent, task, cwd, step, sessionSignal, onChildUpdate, details);
-				}, dispatchSignal);
+					return runSingleAgent(owner, ctx.cwd, defaults, agents, agent, task, cwd, step, sessionSignal, onChildUpdate, details, row);
+				}, childSignal);
 				if (scheduler === owner) activity();
-				try { return await promise; } finally { if (scheduler === owner) activity(); }
+				try {
+					const result = await promise;
+					if (row.status !== "timeout") row.status = isFailedResult(result) ? "failed" : "completed";
+					result.status = row.status;
+					if (isFailedResult(result)) row.lines.push(getResultOutput(result));
+					return result;
+				} catch (error) {
+					row.status = childSignal.aborted || owner.isClosed ? "cancelled" : "failed";
+					row.lines.push(String(error));
+					return { agent, agentSource: agents.find(a => a.name === agent)?.source ?? "unknown", task, step, exitCode: 1, messages: [], stderr: String(error), status: row.status, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 } } as SingleResult;
+				} finally {
+					row.activity = row.status;
+					row.endedAt = Date.now();
+					if (scheduler === owner) activity();
+				}
 			};
 			const dispatch = async () => {
 			if (params.chain && params.chain.length > 0) {
@@ -900,7 +949,7 @@ export default function (pi: ExtensionAPI) {
 					if (isError) {
 						const errorMsg = getResultOutput(result);
 						return {
-							content: [{ type: "text", text: `Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}` }],
+							content: [{ type: "text", text: `Chain stopped at step ${i + 1} (${step.agent}) ${result.status ?? "failed"}: ${errorMsg}` }],
 							details: makeDetails("chain")(results),
 							isError: true,
 						};
@@ -971,9 +1020,7 @@ export default function (pi: ExtensionAPI) {
 				const successCount = results.filter((r) => !isFailedResult(r)).length;
 				const summaries = results.map((r) => {
 					const output = truncateParallelOutput(getResultOutput(r));
-					const status = isFailedResult(r)
-						? `failed${r.stopReason && r.stopReason !== "end" ? ` (${r.stopReason})` : ""}`
-						: "completed";
+					const status = r.status ?? (isFailedResult(r) ? "failed" : "completed");
 					return `### [${r.agent}] ${status}\n\n${output}`;
 				});
 				return {
@@ -1001,7 +1048,7 @@ export default function (pi: ExtensionAPI) {
 				if (isError) {
 					const errorMsg = getResultOutput(result);
 					return {
-						content: [{ type: "text", text: `Agent ${result.stopReason || "failed"}: ${errorMsg}` }],
+						content: [{ type: "text", text: `Agent ${result.status ?? "failed"}: ${errorMsg}` }],
 						details: makeDetails("single")([result]),
 						isError: true,
 					};
@@ -1022,7 +1069,8 @@ export default function (pi: ExtensionAPI) {
 			const id = randomUUID();
 			void dispatch().then((result) => {
 				if (owner.isClosed || scheduler !== owner) return;
-				const state = result.isError || result.details.results.some(isFailedResult) ? "failed" : "completed";
+				const outcomes = result.details.results.map(r => r.status ?? (isFailedResult(r) ? "failed" : "completed"));
+				const state = outcomes.includes("failed") ? "failed" : outcomes.includes("timeout") ? "timeout" : outcomes.includes("cancelled") ? "cancelled" : result.isError ? "failed" : "completed";
 				const text = result.content.map((part) => part.type === "text" ? part.text : "").join("\n");
 				outbox.push(`Background subagent ${id} ${state}:\n\n${text}`);
 				flush(ctx);

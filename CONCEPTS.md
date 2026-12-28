@@ -48,6 +48,10 @@ The `subagent` tool. It spawns a separate `pi` process per task so each task get
 
 A TUI subagent dispatch that returns a job ID after authorization and delivers one eventual outcome to its owning chat. Jobs share a session concurrency budget and do not persist across sessions. Explicit foreground and non-interactive dispatches wait for results inline. Running workers remain unrestricted when the main chat enters Ask mode; queued launches pause.
 
+## Worker monitor
+
+The TUI's session-scoped view of individual queued, running, and finished subagent workers. Each has its own ID, activity, reported token totals, and transcript; cancellation targets one live worker. The live widget shows only queued and running workers, while `/agents` includes finished workers until the session resets.
+
 ## Idle watchdog
 
 The timer that kills a subagent child after `PI_SUBAGENT_IDLE_TIMEOUT_MS` (default two minutes) of no output, to catch hung model or streaming phases. It is paused while any tool call is in flight (tracked by tool call id, cleared at each turn end); a separate tool ceiling (`PI_SUBAGENT_TOOL_TIMEOUT_MS`, default 30 minutes, not reset by tool output) bounds that phase instead, because Pi's bash has no default timeout. When the last tool ends, the full idle window restarts.

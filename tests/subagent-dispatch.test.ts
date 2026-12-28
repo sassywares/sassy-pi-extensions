@@ -14,9 +14,16 @@ let events: EventEmitter;
 let messages: any[];
 let tool: any;
 let ctx: any;
+let commands: Record<string, any>;
+let component: any;
+let finish: () => void;
+const registerHook = (name: string, fn: Function) => {
+  const previous = hooks[name];
+  hooks[name] = previous ? (...args: any[]) => { previous(...args); return fn(...args); } : fn;
+};
 
-async function until(predicate: () => boolean, label: string) {
-  const end = Date.now() + 4000;
+async function until(predicate: () => boolean, label: string, timeout = 4000) {
+  const end = Date.now() + timeout;
   while (!predicate()) {
     if (Date.now() > end) throw new Error(`Timed out waiting for ${label}`);
     await Bun.sleep(10);
@@ -26,6 +33,7 @@ const started = (name: string) => fs.existsSync(path.join(dir, `${name}.started`
 const release = (name: string) => fs.writeFileSync(path.join(dir, `${name}.release`), "");
 const run = (params: any, signal = new AbortController().signal) => tool.execute("call", { agentScope: "project", ...params }, signal, undefined, ctx);
 const single = (task: string) => ({ agent: "fixture", task });
+const fixtureAPI = () => ({ events, on: registerHook, registerCommand: (name: string, value: any) => { commands[name] = value; }, registerTool: (t: any) => { tool = t; }, getSettings: () => ({}), sendMessage: (...args: any[]) => messages.push(args) });
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-test-"));
@@ -33,9 +41,9 @@ beforeEach(() => {
   fs.writeFileSync(path.join(dir, ".pi/agents/fixture.md"), "---\nname: fixture\ndescription: test\n---\nfixture\n");
   process.argv[1] = fixture;
   process.env.PI_SUBAGENT_TELEMETRY = path.join(dir, "telemetry.jsonl");
-  hooks = {}; events = new EventEmitter(); messages = [];
-  extension({ events, on: (name: string, fn: Function) => { hooks[name] = fn; }, registerTool: (t: any) => { tool = t; }, getSettings: () => ({}), sendMessage: (...args: any[]) => messages.push(args) } as any);
-  ctx = { cwd: dir, mode: "tui", hasUI: true, isIdle: () => true, ui: { confirm: async () => true }, isProjectTrusted: () => true };
+  hooks = {}; commands = {}; events = new EventEmitter(); messages = [];
+  extension(fixtureAPI() as any);
+  ctx = { cwd: dir, mode: "tui", hasUI: true, isIdle: () => true, ui: { confirm: async () => true, custom: (factory: Function) => new Promise<void>(resolve => { finish = resolve; component = factory({ terminal: { rows: 20 }, requestRender() {} }, {}, {}, resolve); }) }, isProjectTrusted: () => true };
 });
 
 afterEach(async () => {
@@ -52,7 +60,7 @@ describe("controlled child dispatch", () => {
     process.env.PI_SUBAGENT_CONCURRENCY = "1";
     try {
       const { default: overriddenExtension } = await import("../extensions/subagent/index?concurrency-override");
-      overriddenExtension({ events, on: (name: string, fn: Function) => { hooks[name] = fn; }, registerTool: (t: any) => { tool = t; }, getSettings: () => ({}), sendMessage: (...args: any[]) => messages.push(args) } as any);
+      overriddenExtension(fixtureAPI() as any);
       await run({ tasks: [single("override-a"), single("override-b")] });
       await until(() => started("override-a"), "first override child");
       expect(started("override-b")).toBe(false);
@@ -100,7 +108,7 @@ describe("controlled child dispatch", () => {
     ctx.ui.confirm = () => new Promise<boolean>((resolve) => { approve = resolve; });
     const result = run(single("old-approval"));
     hooks.session_shutdown();
-    hooks.session_start();
+    hooks.session_start({}, { ...ctx, mode: "print" });
     approve(true);
     expect((await result).isError).toBe(true);
     expect(started("old-approval")).toBe(false);
@@ -147,6 +155,28 @@ describe("controlled child dispatch", () => {
     } finally { (fs.promises as any).mkdtemp = original; }
   });
 
+  test("monitor cancels one running and one queued same-role child without stopping siblings", async () => {
+    await run({ tasks: ["cancel-running", "keep-a", "keep-b", "cancel-queued"].map(single) });
+    await until(() => started("cancel-running") && started("keep-a") && started("keep-b"), "running children");
+    const pending = commands.agents.handler("", ctx);
+    const screen = () => component.render(160).join("\n");
+    expect(screen()).toContain("queued fixture");
+    component.handleInput("\x1b[B"); component.handleInput("\x1b[B"); component.handleInput("\x1b[B");
+    component.handleInput("x"); component.handleInput("y");
+    component.handleInput("\x1b[A"); component.handleInput("\x1b[A"); component.handleInput("\x1b[A");
+    component.handleInput("x"); component.handleInput("y");
+    for (const name of ["keep-a", "keep-b"]) release(name);
+    await until(() => messages.length === 1, "targeted cancellation completion", 10000);
+    expect(started("cancel-queued")).toBe(false);
+    expect(messages[0][0].content).toContain("output-keep-a");
+    expect(messages[0][0].content).toContain("output-keep-b");
+    expect(messages[0][0].content.match(/\] cancelled/g)).toHaveLength(2);
+    expect(screen()).toContain("completed fixture");
+    expect(screen()).toContain("cancelled fixture");
+    expect(screen()).toContain("↑15 ↓5");
+    finish(); await pending;
+  }, 15000);
+
   test("shared cap queues work and parallel completion reports mixed results once", async () => {
     await run({ tasks: ["a", "b", "fail-c", "d"].map(single) });
     await until(() => started("a") && started("b") && started("fail-c"), "first three");
@@ -184,7 +214,9 @@ describe("controlled child dispatch", () => {
       await Bun.sleep(200);
       expect(settled).toBe(false);
       expect(alive()).toBe(true);
-      await expect(result).rejects.toThrow("Subagent was aborted");
+      const cancelled = await result;
+      expect(cancelled.isError).toBe(true);
+      expect(cancelled.details.results[0].status).toBe("cancelled");
       await until(() => !alive(), "detached descendant exit");
       expect(alive()).toBe(false);
     } finally {
@@ -208,7 +240,7 @@ describe("controlled child dispatch", () => {
     expect(await hooks.session_before_switch({}, ctx)).toEqual({ cancel: true });
     expect(messages).toHaveLength(0);
     hooks.session_shutdown();
-    hooks.session_start();
+    hooks.session_start({}, { ...ctx, mode: "print" });
     release("old");
     await run(single("new"));
     await until(() => started("new"), "new child");
