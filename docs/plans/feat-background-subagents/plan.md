@@ -167,4 +167,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R10](revisions/R10-execution-clock.md) | 2026-12-28 | amend | P2 | Exclude queue time from runtime | applied |
 | [R11](revisions/R11-worker-model.md) | 2026-12-28 | amend | P2 | Show the lowercase model ID at right | applied |
 | [R12](revisions/R12-inspection-spacing.md) | 2026-12-28 | gap | P2 | Separate the header, task and controls | applied |
-| [R13](revisions/R13-excerpt-ellipsis.md) | 2026-12-28 | gap | P2 | Match the task ellipsis colour | open |
+| [R13](revisions/R13-excerpt-ellipsis.md) | 2026-12-28 | gap | P2 | Match the task ellipsis colour | applied |
