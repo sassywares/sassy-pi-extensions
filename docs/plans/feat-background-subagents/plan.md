@@ -174,4 +174,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R13](revisions/R13-excerpt-ellipsis.md) | 2026-12-28 | gap | P2 | Match the task ellipsis colour | applied |
 | [R14](revisions/R14-foreground-notice.md) | 2026-12-28 | amend | P3 | Compact foreground notification with right-aligned action | applied |
 | [R15](revisions/R15-header-bullet.md) | 2026-12-28 | amend | P2 | Separate the sub-agent count with a bullet | applied |
-| [R16](revisions/R16-loading-symbol.md) | 2026-12-28 | amend | P2 | Use static filled and hollow status dots | open |
+| [R16](revisions/R16-loading-symbol.md) | 2026-12-28 | amend | P2 | Use static filled and hollow status dots | applied |
