@@ -154,4 +154,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R01](revisions/R01-widget-padding.md) | 2026-12-28 | amend | P2 | Match Pi’s configured horizontal padding | applied |
 | [R02](revisions/R02-working-glyph.md) | 2026-12-28 | amend | P2 | Restore the native working glyph colour | applied |
 | [R03](revisions/R03-idle-spacing.md) | 2026-12-28 | amend | P2 | Preserve native idle spacing | applied |
-| [R04](revisions/R04-compact-widget.md) | 2026-12-28 | amend | P2 | Simplify the default sub-agent monitor (A) | open |
+| [R04](revisions/R04-compact-widget.md) | 2026-12-28 | amend | P2 | Simplify the default sub-agent monitor (A) | applied |

@@ -3,12 +3,12 @@ artifact: revision
 r: 4
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: b14b80326489c671740eb3a020ef35c6fefe1390
 ---
 
 # R04 — Simplify the default sub-agent monitor
@@ -58,3 +58,11 @@ commit: null
 
 - **R04-Q1 — Default row.** A: a short, dim task excerpt next to each role. B: role only with stable ordinal for duplicates. Recommend A: same-role workers are easier to identify; on narrow screens hide the excerpt first. Keep IDs and tools in inspection only. Use theme accents for running glyphs, muted text for secondary information and an explicit queued symbol.
   - Answer: “A” — confirmed the compact row with a dim, truncated prompt, theme accent spinner, right-aligned ↑ input, ↓ output and elapsed time. The selected-row behavior is tracked separately in R05.
+
+## Recorded
+
+Superseded decision:
+
+> D9: Use sketch A, a compact live list directly above the editor. Each row shows status, role, current activity, cumulative ↑ input and ↓ output tokens, then elapsed time. Use the existing usage counters and compact number formatting (`extensions/subagent/index.ts:119–142,542–543`). Include the running count and `↓ inspect · /agents` hint (user-directed over B and C).
+
+D12 records the approved replacement. Verification: 7 UI tests passed.
