@@ -15,7 +15,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { JobScheduler } from "./jobs.ts";
-import { AgentHistory, type AgentRow } from "./history.ts";
+import { AgentHistory, isLiveAgent, type AgentRow } from "./history.ts";
 import { installAgentUI } from "./agent-ui.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -414,6 +414,8 @@ async function runSingleAgent(
 	onUpdate: OnUpdateCallback | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
 	row: AgentRow,
+	rpc: boolean,
+	registerSteer: (id: string, send: ((message: string) => Promise<string>) | undefined) => void,
 ): Promise<SingleResult> {
 	const validation = validateAgent(agents, agentName, task, dispatchDefaults, step);
 	if (validation) return validation;
@@ -421,7 +423,7 @@ async function runSingleAgent(
 	const selection = dispatchDefaults.profile ?? { name: DEFAULT_PROFILE, source: "default" as const };
 	const resolved = resolveAgentModel(agent, selection, dispatchDefaults);
 
-	const args: string[] = ["--mode", "json", "-p", "--no-session"];
+	const args: string[] = rpc ? ["--mode", "rpc", "--no-session"] : ["--mode", "json", "-p", "--no-session"];
 	const model = resolved.model;
 	if (model) args.push("--model", model);
 	if (resolved.thinking) args.push("--thinking", resolved.thinking);
@@ -472,7 +474,7 @@ async function runSingleAgent(
 			args.push("--append-system-prompt", tmpPromptPath);
 		}
 
-		args.push(`Task: ${task}`);
+		if (!rpc) args.push(`Task: ${task}`);
 		if (signal?.aborted) throw new Error("Subagent was aborted");
 
 		const exitCode = await scheduler.whenResumed(signal!, () => new Promise<number>((resolve) => {
@@ -480,7 +482,7 @@ async function runSingleAgent(
 			const proc = spawn(invocation.command, invocation.args, {
 				cwd: cwd ?? defaultCwd,
 				shell: false,
-				stdio: ["ignore", "pipe", "pipe"],
+				stdio: [rpc ? "pipe" : "ignore", "pipe", "pipe"],
 				detached: process.platform !== "win32",
 			});
 			let buffer = "";
@@ -491,11 +493,51 @@ async function runSingleAgent(
 			let toolTimer: ReturnType<typeof setTimeout> | undefined;
 			let toolsInFlight: ReadonlySet<string> = new Set();
 			let streamingIndex = -1;
+			let rpcSettled = false;
+			let promptAccepted = false;
+			let sessionEnded = false;
+			let eofTimer: ReturnType<typeof setTimeout> | undefined;
+			const pending = new Map<string, { command: string; resolve: (value: any) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+			const failPending = (reason: string) => {
+				for (const entry of pending.values()) { clearTimeout(entry.timer); entry.reject(new Error(reason)); }
+				pending.clear();
+			};
+			const sendCommand = (command: string, message: string): Promise<any> => new Promise((resolve, reject) => {
+				if (!proc.stdin || proc.stdin.destroyed || rpcSettled || killRequested) { reject(new Error("Worker is no longer accepting messages.")); return; }
+				const id = randomUUID();
+				const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Worker ${command} request timed out.`)); }, 30000);
+				pending.set(id, { command, resolve, reject, timer });
+				proc.stdin.write(`${JSON.stringify({ id, type: command, message })}\n`, (error) => {
+					if (!error) return;
+					const entry = pending.get(id); if (entry) { clearTimeout(entry.timer); pending.delete(id); entry.reject(error); }
+				});
+			});
+			const finishRpc = () => {
+				if (!promptAccepted || !sessionEnded || rpcSettled) return;
+				rpcSettled = true;
+				row.steerReady = false;
+				const last = currentResult.messages.filter(message => message.role === "assistant").at(-1);
+				if (last?.role === "assistant" && last.errorMessage) {
+					currentResult.stopReason = "error";
+					currentResult.errorMessage = last.errorMessage;
+				} else if (!currentResult.stopReason || (currentResult.stopReason !== "error" && currentResult.stopReason !== "aborted" && (!last || last.role !== "assistant" || last.stopReason !== "stop"))) {
+					currentResult.stopReason = "error";
+					currentResult.errorMessage = "Worker settled without a completed final assistant message.";
+				}
+				registerSteer(row.id, undefined);
+				failPending("Worker has settled before the request was acknowledged.");
+				proc.stdin?.end();
+				eofTimer = setTimeout(() => killProc("Worker did not exit after session settlement."), 30000);
+			};
 
 			const settle = (code: number) => {
 				if (settled) return;
 				settled = true;
+				row.steerReady = false;
+				registerSteer(row.id, undefined);
+				failPending("Worker process closed.");
 				if (idleTimer) clearTimeout(idleTimer);
+				if (eofTimer) clearTimeout(eofTimer);
 				if (toolTimer) clearTimeout(toolTimer);
 				resolve(code);
 			};
@@ -555,6 +597,23 @@ async function runSingleAgent(
 					return;
 				}
 
+				if (rpc && event.type === "response") {
+					const entry = pending.get(event.id);
+					if (entry && entry.command === event.command) {
+						pending.delete(event.id); clearTimeout(entry.timer);
+						if (event.success) entry.resolve(event.data); else entry.reject(new Error(event.error || `Worker ${entry.command} failed.`));
+					}
+					return;
+				}
+				if (rpc && event.type === "extension_ui_request" && ["select", "confirm", "input", "editor"].includes(event.method)) {
+					proc.stdin?.write(`${JSON.stringify({ type: "extension_ui_response", id: event.id, cancelled: true })}\n`);
+					return;
+				}
+				if (rpc && event.type === "agent_settled") {
+					sessionEnded = true;
+					if (event.aborted) { currentResult.stopReason = "aborted"; currentResult.errorMessage = "Worker session was aborted."; }
+					finishRpc();
+				}
 				if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
 					const delta = event.assistantMessageEvent.delta;
 					if (typeof delta === "string") {
@@ -621,6 +680,19 @@ async function runSingleAgent(
 				if (event.type === "auto_retry_start") retries++;
 			};
 
+			if (rpc) {
+				proc.stdin?.on("error", () => {});
+				registerSteer(row.id, async (message) => {
+					if (!promptAccepted) throw new Error("Worker is still starting; try steering again when ready.");
+					if (sessionEnded) throw new Error("Worker is not currently accepting steering.");
+					const data = await sendCommand("steer", message);
+					return data?.disposition === "handled" ? `Worker ${row.id}: message handled by an input hook; execution is not confirmed.` : `Worker ${row.id}: steering queued; it has not necessarily been acted upon.`;
+				});
+				void sendCommand("prompt", `Task: ${task}`).then((data) => {
+					if (data?.disposition !== "started") { killProc(`Worker prompt was ${data?.disposition ?? "not started"}; no run was confirmed.`); return; }
+					promptAccepted = true; row.steerReady = !sessionEnded; finishRpc();
+				}).catch((error) => killProc(`Worker prompt failed: ${error.message}`));
+			}
 			proc.stdout.on("data", (data) => {
 				armIdleTimer();
 				buffer += data.toString();
@@ -637,7 +709,10 @@ async function runSingleAgent(
 			proc.on("close", (code) => {
 				if (buffer.trim()) processLine(buffer);
 				if (cleanup) void cleanup.then(() => settle(code ?? 1));
-				else settle(code ?? 0);
+				else {
+					if (rpc && !rpcSettled && !killRequested) { currentResult.stopReason = "error"; currentResult.errorMessage = "Worker exited before session settlement."; }
+					settle(code ?? (rpc ? 1 : 0));
+				}
 			});
 
 			proc.on("error", () => {
@@ -733,6 +808,8 @@ const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
 });
 
 const SubagentParams = Type.Object({
+	steer: Type.Optional(Type.String({ description: "Live worker ID or unambiguous prefix of at least 8 characters; never starts a worker." })),
+	message: Type.Optional(Type.String({ description: "Message to queue for the targeted worker." })),
 	background: Type.Optional(Type.Boolean({ description: "TUI background dispatch (default true); false waits inline." })),
 	agent: Type.Optional(Type.String({ description: "Name of the agent to invoke (for single mode)" })),
 	task: Type.Optional(Type.String({ description: "Task to delegate (for single mode)" })),
@@ -751,7 +828,21 @@ const SubagentParams = Type.Object({
 export default function (pi: ExtensionAPI) {
 	let scheduler = new JobScheduler(MAX_CONCURRENCY);
 	let history = new AgentHistory();
-	installAgentUI(pi, () => history.list(), (id) => history.cancel(id));
+	const steering = new Map<string, (message: string) => Promise<string>>();
+	let mode: "ask" | "work" = "work";
+	const steerWorker = async (id: string, message: string): Promise<string> => {
+		if (mode === "ask") throw new Error("Steering is blocked in Ask mode.");
+		if (id.length < 8 || !message.trim()) throw new Error("Provide a worker ID or prefix of at least 8 characters and a non-empty message.");
+		const exact = history.get(id);
+		const matches = exact ? [exact] : history.list().filter(row => row.id.startsWith(id));
+		if (matches.length > 1) throw new Error(`Ambiguous worker ID prefix ${id}; use the full ID.`);
+		const row = matches[0];
+		const send = row && steering.get(row.id);
+		if (!row || row.status !== "running") throw new Error(`No running steerable worker with ID ${id}.`);
+		if (!send || !row.steerReady) throw new Error(`Worker ${row.id} is still starting; try again when ready.`);
+		return send(message);
+	};
+	installAgentUI(pi, () => history.list(), (id) => history.cancel(id), steerWorker);
 	let outbox: string[] = [];
 	const foreground = new Map<string, () => boolean>();
 	const handoff = (ctx: Pick<ExtensionContext, "ui">, target = "") => {
@@ -771,7 +862,6 @@ export default function (pi: ExtensionAPI) {
 		pi.sendMessage({ customType: "sassy-subagent-result", content, display: true }, { triggerTurn: true });
 	};
 	pi.on("agent_settled", (_event, ctx) => flush(ctx));
-	let mode: "ask" | "work" = "work";
 	let lastActivity = "";
 	const activity = () => {
 		const counts = { active: scheduler.active, pending: scheduler.pending };
@@ -791,7 +881,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("session_before_switch", warn);
 	pi.on("session_before_fork", warn);
-	pi.on("session_shutdown", () => { foreground.clear(); scheduler.shutdown(); outbox = []; activity(); });
+	pi.on("session_shutdown", () => { foreground.clear(); steering.clear(); scheduler.shutdown(); outbox = []; activity(); });
 	pi.on("session_start", () => {
 		history = new AgentHistory();
 		if (scheduler.isClosed) scheduler = new JobScheduler(MAX_CONCURRENCY);
@@ -805,6 +895,7 @@ export default function (pi: ExtensionAPI) {
 		description: [
 			"Delegate tasks to specialized subagents with isolated context.",
 			"TUI dispatches run in the background by default. Yield without polling; continue dependent work only after completion confirms success. Set background:false to wait inline.",
+			"Steer one existing running worker with {steer: worker ID or unambiguous prefix of at least 8 characters, message: text}; queued is not acted upon. IDs are in acknowledgements and the /agents monitor, including later chain steps.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
 			"Agents with profiles run the profile selected by the `profile` parameter, PI_SASSY_PROFILE, or the sassy.profile setting; agents with a plain model pin it.",
 			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
@@ -814,6 +905,11 @@ export default function (pi: ExtensionAPI) {
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const owner = scheduler;
+			if (params.steer !== undefined || params.message !== undefined) {
+				if (params.agent !== undefined || params.task !== undefined || params.tasks !== undefined || params.chain !== undefined || params.background !== undefined || params.cwd !== undefined || params.profile !== undefined || params.agentScope !== undefined || params.confirmProjectAgents !== undefined) return { content: [{ type: "text", text: "Steering cannot be combined with dispatch parameters." }], isError: true };
+				try { return { content: [{ type: "text", text: await steerWorker(params.steer ?? "", params.message ?? "") }] }; }
+				catch (error) { return { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true }; }
+			}
 			const agentScope: AgentScope = params.agentScope ?? "user";
 			const selection = resolveProfileSelection(params.profile, pi.getSettings());
 			const dispatchDefaults: DispatchDefaults = {
@@ -911,7 +1007,7 @@ export default function (pi: ExtensionAPI) {
 					row.status = "running";
 					row.activity = "Thinking";
 					if (scheduler === owner) activity();
-					return runSingleAgent(owner, ctx.cwd, defaults, agents, agent, task, cwd, step, sessionSignal, onChildUpdate, details, row);
+					return runSingleAgent(owner, ctx.cwd, defaults, agents, agent, task, cwd, step, sessionSignal, onChildUpdate, details, row, ctx.mode === "tui", (_workerId, send) => { if (send && scheduler === owner && !owner.isClosed) steering.set(row.id, send); else steering.delete(row.id); });
 				}, childSignal);
 				if (scheduler === owner) activity();
 				try {
@@ -1098,7 +1194,7 @@ export default function (pi: ExtensionAPI) {
 				outbox.push(`Background subagent ${id} failed: ${String(error)}`);
 				flush(ctx);
 			}); };
-			const acknowledgement = () => ({ content: [{ type: "text" as const, text: `Background subagent ${id} started (${params.task ?? (hasChain ? "chain" : "parallel")}). Yield; its outcome will arrive automatically. Use /agents to inspect the same worker and return to the conversation.` }], details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]) });
+			const acknowledgement = () => ({ content: [{ type: "text" as const, text: `Background subagent ${id} started (${params.task ?? (hasChain ? "chain" : "parallel")}). Workers: ${history.list().filter(row => row.dispatchId === id && isLiveAgent(row)).map(row => `${row.role}=${row.id} (${row.status})`).join(", ") || "none currently live"}. Yield; its outcome will arrive automatically. Use /agents to inspect worker IDs, including later chain steps; steer only a ready running worker.` }], details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]) });
 			if (background) { deliver(); return acknowledgement(); }
 			if (ctx.mode !== "tui") {
 				try { return await running; } finally { signal?.removeEventListener("abort", abortFromCaller); }

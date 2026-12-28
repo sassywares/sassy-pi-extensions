@@ -1,5 +1,5 @@
 import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { matchesKey, truncateToWidth, wrapTextWithAnsi, visibleWidth } from "@earendil-works/pi-tui";
+import { Input, matchesKey, truncateToWidth, wrapTextWithAnsi, visibleWidth } from "@earendil-works/pi-tui";
 import { isLiveAgent as live, type AgentRow } from "./history.js";
 
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
@@ -24,15 +24,20 @@ const summary = (row: AgentRow, frame: number, width: number) => {
 };
 const visualLines = (row: AgentRow, width: number) => row.lines.flatMap(line => line.split(/\r?\n/).flatMap(part => wrapTextWithAnsi(clean(part), Math.max(1, width))));
 
-export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel: (id: string) => void): void {
+export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel: (id: string) => void, steer?: (id: string, message: string) => Promise<string>): void {
   let timer: ReturnType<typeof setInterval> | undefined;
   let frame = 0;
   let open = false;
   const offsets = new Map<string, number>();
+  const drafts = new Map<string, string>();
+  const notices = new Map<string, string>();
+  const sending = new Set<string>();
+  let session = 0;
   let refreshView: (() => void) | undefined;
 
   pi.on("session_start", (_event, ctx) => {
-    offsets.clear();
+    session++;
+    offsets.clear(); drafts.clear(); notices.clear(); sending.clear();
     if (ctx.mode !== "tui") return;
     const prior = ctx.ui.getEditorComponent();
     const factory: NonNullable<typeof prior> = (tui, theme, keys) => {
@@ -71,7 +76,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     };
   });
   let cleanup: (() => void) | undefined;
-  pi.on("session_shutdown", () => { cleanup?.(); cleanup = undefined; });
+  pi.on("session_shutdown", () => { session++; cleanup?.(); cleanup = undefined; });
   pi.registerCommand("agents", { description: "Inspect and cancel subagents", handler: async (_args, ctx) => { if (ctx.mode === "tui") await show(ctx); } });
 
   async function show(ctx: ExtensionContext, liveOnly = false): Promise<void> {
@@ -81,6 +86,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     let selectedId: string | undefined;
     let conversation: string | undefined;
     let confirming: string | undefined;
+    let composer: Input | undefined;
     try {
       await ctx.ui.custom<void>((tui, _theme, _keys, done) => {
         refreshView = () => tui.requestRender();
@@ -102,11 +108,13 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             if (conversation) {
               const row = allRows.find(item => item.id === conversation);
               if (!row) return [clip("Agent no longer available · Esc main", width)];
+              if (composer) { const notice = notices.get(row.id); return [clip(`Steer ${label(row)} · Enter queue · Esc main`, width), ...composer.render(width), ...(notice ? [clip(notice, width)] : [])]; }
               const lines = visualLines(row, width);
               const max = Math.max(0, lines.length - height);
               const offset = Math.min(offsets.get(row.id) ?? max, max);
               if (offsets.has(row.id)) offsets.set(row.id, offset);
-              return [clip(`${label(row)} · ${row.status} · Esc main · ↑↓ scroll · ${row.task}`, width), ...lines.slice(offset, offset + height)];
+              const notice = notices.get(row.id);
+              return [clip(`${label(row)} · ${row.status} · Esc main · ↑↓ scroll${steer && row.status === "running" && row.steerReady ? " · s steer" : ""} · ${row.task}`, width), clip(`Worker ID: ${row.id}`, width), ...(notice ? [clip(notice, width)] : []), ...lines.slice(offset, offset + height)];
             }
             const heading = confirming ? "Cancel this agent? y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
             const start = Math.max(0, Math.min(selected - height + 1, rows.length - height));
@@ -120,14 +128,43 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               if (index >= 0) selected = index;
               else selected = Math.max(0, Math.min(selected, rows.length - 1));
             }
-            if (confirming) {
+            if (composer && conversation) {
+              const input = composer;
+              input.handleInput(data);
+              const safeValue = clean(input.getValue());
+              if (safeValue !== input.getValue()) input.setValue(safeValue);
+              drafts.set(conversation, safeValue);
+            } else if (confirming) {
               if (data === "y" || data === "Y") { const row = rows.find(item => item.id === confirming); if (row && live(row)) cancel(row.id); confirming = undefined; }
               else if (data === "n" || matchesKey(data, "escape")) confirming = undefined;
             } else if (matchesKey(data, "escape")) {
               done();
             } else if (conversation) {
               const row = allRows.find(item => item.id === conversation);
-              if (row && (matchesKey(data, "up") || matchesKey(data, "down"))) {
+              if (row && data === "s" && steer && row.status === "running" && row.steerReady) {
+                const id = row.id;
+                const input = new Input();
+                input.focused = true;
+                input.setValue(drafts.get(id) ?? "");
+                input.onEscape = () => { drafts.set(id, input.getValue()); composer = undefined; done(); };
+                input.onSubmit = (message) => {
+                  if (sending.has(id)) return;
+                  if (!message.trim()) { notices.set(id, "Enter a message to queue."); return; }
+                  sending.add(id);
+                  notices.set(id, "Queueing…");
+                  const currentSession = session;
+                  void Promise.resolve().then(() => steer(id, message)).then(result => {
+                    if (session !== currentSession) return;
+                    if (drafts.get(id) === message) drafts.delete(id);
+                    notices.set(id, result);
+                    if (composer === input) { input.setValue(""); composer = undefined; }
+                  }, error => {
+                    if (session !== currentSession) return;
+                    notices.set(id, `Could not queue: ${error instanceof Error ? error.message : String(error)}`);
+                  }).finally(() => { if (session === currentSession) { sending.delete(id); refreshView?.(); } });
+                };
+                composer = input;
+              } else if (row && (matchesKey(data, "up") || matchesKey(data, "down"))) {
                 const height = Math.max(1, tui.terminal.rows - 4);
                 const max = Math.max(0, visualLines(row, viewWidth).length - height);
                 const next = Math.max(0, Math.min(max, (offsets.get(row.id) ?? max) + (matchesKey(data, "up") ? -1 : 1)));

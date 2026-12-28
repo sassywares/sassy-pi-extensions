@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-export type AgentRow = { id: string; dispatchId?: string; role: string; task: string; activity: string; status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timeout'; input: number; output: number; startedAt: number; endedAt?: number; lines: string[] };
+export type AgentRow = { id: string; dispatchId?: string; role: string; task: string; activity: string; steerReady?: boolean; status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timeout'; input: number; output: number; startedAt: number; endedAt?: number; lines: string[] };
 
 export const isLiveAgent = (row: AgentRow) => row.status === "queued" || row.status === "running";
 
@@ -15,6 +15,7 @@ export class AgentHistory {
 	}
 
 	list(): AgentRow[] { return Array.from(this.rows.values(), ({ row }) => row); }
+	get(id: string): AgentRow | undefined { return this.rows.get(id)?.row; }
 	cancel(id: string): void {
 		const entry = this.rows.get(id);
 		if (entry && isLiveAgent(entry.row)) entry.controller.abort();

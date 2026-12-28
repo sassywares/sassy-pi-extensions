@@ -58,6 +58,69 @@ afterEach(async () => {
 });
 
 describe("controlled child dispatch", () => {
+  test("steering targets the exact running RPC worker and refuses Ask, queued and finished workers", async () => {
+    const ack = await run({ tasks: ["barrier-a", "barrier-b", "barrier-c", "barrier-d"].map(single) });
+    const ids = [...ack.content[0].text.matchAll(/fixture=([^\s]+) \((?:running|queued)\)/g)].map((m: RegExpMatchArray) => m[1]);
+    expect(ids).toHaveLength(4);
+    await until(() => started("barrier-a") && started("barrier-b") && started("barrier-c"), "barrier workers");
+    const steer = (id: string, message: string) => tool.execute("steer", { steer: id, message }, new AbortController().signal, undefined, ctx);
+    expect((await steer(ids[3], "queued" )).isError).toBe(true);
+    expect((await steer("missing", "missing")).isError).toBe(true);
+    events.emit("sassy:mode", { mode: "ask" });
+    expect((await steer(ids[0], "blocked")).content[0].text).toContain("Ask");
+    events.emit("sassy:mode", { mode: "work" });
+    expect((await steer(ids[0], "only-a")).content[0].text).toContain("queued");
+    expect((await steer(ids[1], "only-b")).content[0].text).toContain("queued");
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "barrier-a.steers"), "utf8"))).toEqual(["only-a"]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "barrier-b.steers"), "utf8"))).toEqual(["only-b"]);
+    release("barrier-a");
+    await until(() => started("barrier-d"), "queued worker starts after boundary");
+    expect((await steer(ids[0], "too late")).isError).toBe(true);
+    for (const name of ["barrier-b", "barrier-c", "barrier-d"]) release(name);
+    await until(() => messages.length === 1, "steered completion");
+    expect(messages[0][0].content).toContain("output-barrier-a only-a");
+    expect(messages[0][0].content).toContain("output-barrier-b only-b");
+    expect(fs.existsSync(path.join(dir, "barrier-c.steers"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "barrier-d.steers"))).toBe(false);
+  });
+
+  test("delayed prompt readiness refuses early steering and post-start failure is visible", async () => {
+    const ack = await run(single("barrier-delayed"));
+    const id = ack.content[0].text.match(/fixture=([^\s]+)/)[1];
+    await until(() => started("barrier-delayed"), "delayed child starts");
+    const steer = () => tool.execute("steer", { steer: id, message: "hello" }, new AbortController().signal, undefined, ctx);
+    expect((await steer()).content[0].text).toContain("still starting");
+    await Bun.sleep(400);
+    expect((await steer()).content[0].text).toContain("queued");
+    release("barrier-delayed");
+    await until(() => messages.length === 1, "delayed completion");
+    await run(single("post-start-failure"));
+    await until(() => started("post-start-failure"), "failure starts");
+    release("post-start-failure");
+    await until(() => messages.length === 2, "failure completion");
+    expect(messages[1][0].content).toContain("without a completed final assistant");
+    expect(fs.readFileSync(path.join(dir, "telemetry.jsonl"), "utf8")).toContain("without a completed final assistant");
+  });
+
+  test("RPC tool barrier pauses idle watchdog and tool ceiling still fires", async () => {
+    const idle = process.env.PI_SUBAGENT_IDLE_TIMEOUT_MS, ceiling = process.env.PI_SUBAGENT_TOOL_TIMEOUT_MS;
+    process.env.PI_SUBAGENT_IDLE_TIMEOUT_MS = "250";
+    process.env.PI_SUBAGENT_TOOL_TIMEOUT_MS = "900";
+    try {
+      const { default: timedExtension } = await import("../extensions/subagent/index?rpc-watchdog");
+      timedExtension(fixtureAPI() as any);
+      await run(single("barrier-watchdog"));
+      await until(() => started("barrier-watchdog"), "watchdog barrier");
+      await Bun.sleep(450);
+      expect(messages).toHaveLength(0);
+      await until(() => messages.length === 1, "tool ceiling", 12000);
+      expect(messages[0][0].content).toContain("tool ran for 900ms");
+    } finally {
+      if (idle === undefined) delete process.env.PI_SUBAGENT_IDLE_TIMEOUT_MS; else process.env.PI_SUBAGENT_IDLE_TIMEOUT_MS = idle;
+      if (ceiling === undefined) delete process.env.PI_SUBAGENT_TOOL_TIMEOUT_MS; else process.env.PI_SUBAGENT_TOOL_TIMEOUT_MS = ceiling;
+    }
+  }, 15000);
+
   test("environment concurrency override is applied at module load", async () => {
     const previous = process.env.PI_SUBAGENT_CONCURRENCY;
     process.env.PI_SUBAGENT_CONCURRENCY = "1";
@@ -216,6 +279,12 @@ describe("controlled child dispatch", () => {
     expect(invalid.isError).toBe(true);
     expect(invalid.content[0].text).toContain("missing");
     expect(messages).toHaveLength(0);
+    const valid = run({ agent: "profiled", task: "profile-ok", profile: "known", background: false });
+    await until(() => started("profile-ok"), "profiled RPC child");
+    release("profile-ok");
+    const completed = await valid;
+    expect(completed.details.results[0].model).toBe("example/model");
+    expect(completed.details.results[0].profile).toBe("known");
   });
 
   test("a thrown child does not abort siblings and all outcomes are reported once", async () => {

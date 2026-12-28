@@ -50,6 +50,43 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
 });
 
 
+test("steering keeps worker drafts and failures isolated and queues only the selected worker", async () => {
+  const handlers: Record<string, Function> = {};
+  let command: any, component: any;
+  const rows: AgentRow[] = ["a", "b"].map(id => ({ id, role: "worker", task: id, activity: "", status: "running", steerReady: true, input: 0, output: 0, startedAt: Date.now(), lines: Array.from({ length: 12 }, (_, i) => `${id}-line-${i}`) }));
+  const calls: string[][] = [];
+  let blocked = true;
+  const tui = { terminal: { rows: 8 }, requestRender() {} };
+  const ui = { getEditorComponent: () => undefined, setEditorComponent() {}, setWidget() {}, custom: (f: Function) => new Promise(resolve => { component = f(tui, {}, {}, resolve); }) };
+  const ctx = { mode: "tui", ui };
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; } } as any, () => rows, () => {}, async (id, message) => { calls.push([id, message]); if (blocked) throw new Error("Ask blocked"); return "accepted"; });
+  handlers.session_start({}, ctx);
+  let view = command.handler("", ctx);
+  component.render(80); component.handleInput("\r"); component.render(80);
+  component.handleInput("\x1b[A"); component.handleInput("\x1b[A");
+  const before = component.render(80).join(" ");
+  component.handleInput("s"); expect(component.render(80).join(" ")).toContain("Steer worker #a");
+  component.handleInput("hello"); component.handleInput("\x1b[D"); component.handleInput("!"); component.handleInput("\r");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(calls).toEqual([["a", "hell!o"]]);
+  expect(component.render(80).join(" ")).toContain("Could not queue: Ask blocked");
+  component.handleInput("\x1b"); await view;
+  view = command.handler("", ctx); component.render(80); component.handleInput("\x1b[B"); component.handleInput("\r"); component.handleInput("s");
+  expect(component.render(80).join(" ")).toContain("Steer worker #b");
+  component.handleInput("other"); component.handleInput("\x1b"); await view;
+  view = command.handler("", ctx); component.render(80); component.handleInput("\r");
+  expect(component.render(80).join(" ")).toContain("a-line-6");
+  expect(before).toContain("a-line-6");
+  component.handleInput("s"); blocked = false; component.handleInput("\r");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(calls[1]).toEqual(["a", "hell!o"]);
+  expect(component.render(100).join(" ")).toContain("accepted");
+  rows[0].status = "completed";
+  expect(component.render(100).join(" ")).toContain("a-line-6");
+  component.handleInput("\x1b"); await view;
+  handlers.session_shutdown({}, ctx);
+});
+
 test("wraps visual lines, remembers scroll after reopening, and accepts optional editor focus", async () => {
   const handlers: Record<string, Function> = {};
   let command: any, factory: any = () => ({ getText: () => "", handleInput() {} }), component: any;

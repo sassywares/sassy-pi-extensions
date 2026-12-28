@@ -52,6 +52,10 @@ A TUI subagent dispatch that returns a job ID after authorization and delivers o
 
 The TUI's session-scoped view of individual queued, running, and finished subagent workers. Each has its own ID, activity, reported token totals, and transcript; cancellation targets one live worker. The live widget shows only queued and running workers, while `/agents` includes finished workers until the session resets.
 
+## Worker steering
+
+A message sent to one ready running TUI worker through RPC, from its conversation or the `subagent` tool using its full ID or an unambiguous prefix of at least eight characters. Ask mode refuses steering. A queued or handled response is not proof the worker acted on the message; queued and finished workers cannot be targeted.
+
 ## Idle watchdog
 
 The timer that kills a subagent child after `PI_SUBAGENT_IDLE_TIMEOUT_MS` (default two minutes) of no output, to catch hung model or streaming phases. It is paused while any tool call is in flight (tracked by tool call id, cleared at each turn end); a separate tool ceiling (`PI_SUBAGENT_TOOL_TIMEOUT_MS`, default 30 minutes, not reset by tool output) bounds that phase instead, because Pi's bash has no default timeout. When the last tool ends, the full idle window restarts.
