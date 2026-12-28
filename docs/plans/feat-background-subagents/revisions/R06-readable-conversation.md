@@ -3,12 +3,12 @@ artifact: revision
 r: 6
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 54cb03746174cf2ce5b5bcfe81c628352d0362b4
 ---
 
 # R06 — Give the selected worker a readable conversation
@@ -34,3 +34,7 @@ commit: null
 
 - **R06-Q1 — Tool output density.** Recommend a conversation with a small fixed header and footer, a scrolling task and messages, compact successful tool summaries with expandable details and visible errors. Alternatively expand tool output inline by default, trading space for immediate detail.
   - Answer: “A” — confirmed conversation-first. Hide the main widget while viewing a worker, use subtle dividers, a fixed role/status/usage header and contextual footer, separated task, Markdown messages and compact tool rows. Allow expanding individual results, show failures immediately, and keep IDs out of normal view.
+
+## Recorded
+
+D13 was applied: the conversation separates the task and Markdown messages, with expandable tools and fixed controls. No supersession. 64 tests passed. Narrow terminals may clip controls or the failure cue; live TUI QA is pending.
