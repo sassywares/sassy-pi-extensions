@@ -191,7 +191,7 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
     const tui = { requestRender() {} };
     const render = (width: number) => widget(tui, theme).render(width) as string[];
     const lines = render(90);
-    expect(lines[0]).toContain("Sub-agents  1 running · 1 queued");
+    expect(lines[0]).toContain("Sub-agents • 1 running · 1 queued");
     expect(lines[0]).toContain("↓ inspect · /agents");
     expect(lines[1]).toMatch(/\x1b\[31m[◜◝◞◟]\x1b\[0m/);
     expect(lines[2]).toContain("\x1b[32m○\x1b[0m");

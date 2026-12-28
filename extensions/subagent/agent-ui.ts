@@ -129,7 +129,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const color = (name: "accent" | "muted" | "dim", text: string) => theme?.fg ? theme.fg(name, text) : text;
             const running = rows.filter(row => row.status === "running").length;
             const queued = rows.length - running;
-            const heading = `Sub-agents  ${running} running${queued ? ` · ${queued} queued` : ""}`;
+            const heading = `Sub-agents • ${running} running${queued ? ` · ${queued} queued` : ""}`;
             const hint = inlineConfirm ? "y confirm · n/Esc back" : inlineId ? "↑↓ select · Enter open · x cancel · Esc back" : "↓ inspect · /agents";
             const header = visibleWidth(heading) + 2 + visibleWidth(hint) <= innerWidth
               ? heading + spaces(innerWidth - visibleWidth(heading) - visibleWidth(hint)) + color("dim", hint)
