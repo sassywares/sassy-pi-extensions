@@ -3,12 +3,12 @@ artifact: revision
 r: 9
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 001a6a896e7bb30d1ee22dd7ca9ddb411e7f153f
 ---
 
 # R09 — Replace slow loading indicators
@@ -56,3 +56,9 @@ commit: null
 
 - **R09-Q1.** Recommend a compact rotating arc at approximately 100 ms, animated only while visible; keep history and layout updates independent of animation. Confirm as part of the visual sketch.
   - Answer: “I like this” — approved the revised layout with active rotating arcs and static queued indicators.
+
+## Recorded
+
+- Applied D14: visible running workers use rotating arcs at approximately 100 ms per frame; queued indicators remain static.
+- Validation: 11 UI tests passed.
+- Supersession: none.
