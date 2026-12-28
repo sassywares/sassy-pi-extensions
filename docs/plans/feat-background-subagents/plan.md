@@ -159,4 +159,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R05](revisions/R05-inline-selection.md) | 2026-12-28 | gap | P2 | Navigate the existing widget directly | applied |
 | [R06](revisions/R06-readable-conversation.md) | 2026-12-28 | amend | P2 | Conversation-first inspection (A) | applied |
 | [R07](revisions/R07-inspection-padding.md) | 2026-12-28 | amend | P2 | Match inspection to Pi padding | applied |
-| [R08](revisions/R08-steering-notice.md) | 2026-12-28 | amend | P4 | Remove duplicate worker wording | open |
+| [R08](revisions/R08-steering-notice.md) | 2026-12-28 | amend | P4 | Remove duplicate worker wording | applied |
