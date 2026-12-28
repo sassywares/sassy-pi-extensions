@@ -40,8 +40,10 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     offsets.clear(); drafts.clear(); notices.clear(); sending.clear();
     if (ctx.mode !== "tui") return;
     const prior = ctx.ui.getEditorComponent();
+    let installedEditor: { getPaddingX?: () => number } | undefined;
     const factory: NonNullable<typeof prior> = (tui, theme, keys) => {
       const editor = prior ? prior(tui, theme, keys) : new CustomEditor(tui, theme, keys);
+      installedEditor = editor;
       const handle = editor.handleInput.bind(editor);
       editor.handleInput = (data: string) => {
         const state = editor as typeof editor & { focused?: boolean; capturesViewportInput?: boolean };
@@ -59,7 +61,13 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       const rows = list().filter(live);
       if (rows.length) {
         ctx.ui.setWidget("subagent-monitor", (tui) => ({
-          render(width) { return [clip(`Agents: ${rows.filter(row => row.status === "running").length} running · ${rows.filter(row => row.status === "queued").length} queued · ↓ inspect · /agents`, width), ...rows.map(row => summary(row, frame, width))]; },
+          render(width) {
+            const configured = installedEditor?.getPaddingX?.() ?? 0;
+            const padding = Math.min(Number.isFinite(configured) ? Math.max(0, Math.floor(configured)) : 0, Math.max(0, Math.floor((width - 1) / 2)));
+            const innerWidth = Math.max(0, width - 2 * padding);
+            const inset = " ".repeat(padding);
+            return [clip(`Agents: ${rows.filter(row => row.status === "running").length} running · ${rows.filter(row => row.status === "queued").length} queued · ↓ inspect · /agents`, innerWidth), ...rows.map(row => summary(row, frame, innerWidth))].map(line => inset + line + inset);
+          },
           invalidate() {},
         }));
       } else ctx.ui.setWidget("subagent-monitor", undefined);

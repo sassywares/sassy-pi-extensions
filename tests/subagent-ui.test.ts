@@ -50,6 +50,30 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
 });
 
 
+test("widget follows the installed editor's live horizontal padding at both edges", () => {
+  const handlers: Record<string, Function> = {};
+  let padding = 2, factory: any = () => ({ getText: () => "draft", getPaddingX: () => padding, handleInput() {} }), widget: any;
+  const row: AgentRow = { id: "12345678", role: "worker", task: "a long task for a narrow window", activity: "working", status: "running", input: 1200, output: 5, startedAt: Date.now(), lines: [] };
+  const ui = { getEditorComponent: () => factory, setEditorComponent: (f: any) => { factory = f; }, setWidget: (_key: string, value: any) => { widget = value; } };
+  const ctx = { mode: "tui", ui };
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand() {} } as any, () => [row], () => {});
+  handlers.session_start({}, ctx);
+  const editor = factory({}, {}, {});
+  const component = widget({});
+  for (const [width, configured] of [[40, 2], [40, 5], [5, 5], [1, 5], [40, 0]]) {
+    padding = configured;
+    const inset = Math.min(configured, Math.floor((width - 1) / 2));
+    for (const line of component.render(width)) {
+      expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      expect(line.startsWith(" ".repeat(inset))).toBe(true);
+      expect(line.endsWith(" ".repeat(inset))).toBe(true);
+      expect(visibleWidth(line.slice(inset, inset ? -inset : undefined))).toBeLessThanOrEqual(width - 2 * inset);
+    }
+  }
+  expect(editor.getText()).toBe("draft");
+  handlers.session_shutdown({}, ctx);
+});
+
 test("steering keeps worker drafts and failures isolated and queues only the selected worker", async () => {
   const handlers: Record<string, Function> = {};
   let command: any, component: any;

@@ -93,7 +93,7 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 - Support ↓ from the empty main editor, ↑/↓ selection, Enter into the live worker conversation, and Esc back to main. Label the active conversation and return key, preserve drafts and scroll positions, and never move focus on completion. Hide the idle widget; let `/agents` reopen completed results in this session. Keep the list legible at narrow widths.
 - Test targeted cancellation with concurrent workers and document the controls.
 
-**Done when:** The user can distinguish two workers with the same role, cancel one and receive the other's actual output.
+**Done when:** The user can distinguish two workers with the same role, cancel one and receive the other's actual output. The widget follows Pi’s configured horizontal padding (R01).
 
 #### QA — P2 (Manual)
 
@@ -150,3 +150,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 
 | R | Date | Class | Target | Summary | Status |
 |---|------|-------|--------|---------|--------|
+| [R01](revisions/R01-widget-padding.md) | 2026-12-28 | amend | P2 | Match Pi’s configured horizontal padding | open |
