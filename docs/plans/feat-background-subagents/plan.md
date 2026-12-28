@@ -150,4 +150,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 
 | R | Date | Class | Target | Summary | Status |
 |---|------|-------|--------|---------|--------|
-| [R01](revisions/R01-widget-padding.md) | 2026-12-28 | amend | P2 | Match Pi’s configured horizontal padding | open |
+| [R01](revisions/R01-widget-padding.md) | 2026-12-28 | amend | P2 | Match Pi’s configured horizontal padding | applied |

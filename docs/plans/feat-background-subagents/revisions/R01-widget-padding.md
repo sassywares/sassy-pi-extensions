@@ -3,12 +3,12 @@ artifact: revision
 r: 1
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 5be425850dad72de0ce13fd2f1edff751c529652
 ---
 
 # R01 — Match Pi’s configured horizontal padding
@@ -43,3 +43,7 @@ commit: null
 
 - **R01.1 — amend · P2.** Align both widget edges with Pi content at the configured padding.
   - Superseded: none — appends to P2’s Done when.
+
+## Recorded
+
+The monitor follows the live horizontal editor inset on both edges. Four UI tests passed. No supersession.
