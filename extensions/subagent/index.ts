@@ -12,7 +12,9 @@
  * Uses JSON mode to capture structured output from subagents.
  */
 
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { JobScheduler } from "./jobs.ts";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -41,16 +43,74 @@ import {
 } from "./agents.ts";
 
 const MAX_PARALLEL_TASKS = 8;
-// Default to 2 concurrent subagents. A three-worker MiniMax M3.1 Flash batch
-// showed stream stalls and request timeouts under load. DeepSeek Flash was fine
-// with 4; raise this with PI_SUBAGENT_CONCURRENCY for a DeepSeek-only dispatch.
-const MAX_CONCURRENCY = readNonNegativeInt(process.env.PI_SUBAGENT_CONCURRENCY, 2) || 2;
+const MAX_CONCURRENCY = readNonNegativeInt(process.env.PI_SUBAGENT_CONCURRENCY, 3) || 3;
 const IDLE_TIMEOUT_MS = readNonNegativeInt(process.env.PI_SUBAGENT_IDLE_TIMEOUT_MS, 120_000);
 // Ceiling for one tool phase (while any tool is in flight). Bash has no default timeout in Pi,
 // so the idle watchdog being paused must not mean "wait forever". 0 disables only this ceiling.
 const TOOL_TIMEOUT_MS = readNonNegativeInt(process.env.PI_SUBAGENT_TOOL_TIMEOUT_MS, 1_800_000);
 const COLLAPSED_ITEM_COUNT = 10;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
+
+function boundedCommand(command: string, args: string[]): Promise<string> {
+	return new Promise((resolve) => {
+		const child = execFile(command, args, { timeout: 2000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (_error, stdout) => {
+			clearTimeout(timer);
+			resolve(stdout ?? "");
+		});
+		const timer = setTimeout(() => {
+			try { child.kill("SIGKILL"); } catch { /* already gone */ }
+			resolve("");
+		}, 2500);
+	});
+}
+
+async function cleanupOwnedTree(pid: number): Promise<void> {
+	if (process.platform === "win32") {
+		await boundedCommand("taskkill", ["/PID", String(pid), "/T", "/F"]);
+		return;
+	}
+	const listing = await boundedCommand("ps", ["-A", "-o", "pid=", "-o", "ppid=", "-o", "lstart="]);
+	const children = new Map<number, number[]>();
+	const identities = new Map<number, string>();
+	for (const line of listing.split("\n")) {
+		const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+		if (!match) continue;
+		const child = Number(match[1]), parent = Number(match[2]);
+		identities.set(child, match[3]);
+		const siblings = children.get(parent) ?? [];
+		siblings.push(child);
+		children.set(parent, siblings);
+	}
+	const descendants: number[] = [];
+	const seen = new Set([pid]);
+	const pending = [pid];
+	while (pending.length) {
+		for (const child of children.get(pending.pop()!) ?? []) {
+			if (seen.has(child)) continue;
+			seen.add(child);
+			descendants.push(child);
+			pending.push(child);
+		}
+	}
+	const send = async (sig: NodeJS.Signals) => {
+		const current = await boundedCommand("ps", ["-A", "-o", "pid=", "-o", "lstart="]);
+		const live = new Map<number, string>();
+		for (const line of current.split("\n")) {
+			const match = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
+			if (match) live.set(Number(match[1]), match[2]);
+		}
+		if (identities.has(pid) && identities.get(pid) === live.get(pid)) {
+			try { process.kill(-pid, sig); } catch { /* already gone */ }
+		}
+		for (const child of [...descendants, pid]) {
+			if (!identities.has(child) || identities.get(child) !== live.get(child)) continue;
+			try { process.kill(child, sig); } catch { /* already gone */ }
+		}
+	};
+	await send("SIGTERM");
+	await new Promise<void>((resolve) => setTimeout(resolve, 5000));
+	await send("SIGKILL");
+}
 
 /**
  * Tool call ids in flight after a child JSON event. Start adds the id (a duplicate is harmless),
@@ -296,26 +356,6 @@ function getDisplayItems(messages: Message[]): DisplayItem[] {
 	return items;
 }
 
-async function mapWithConcurrencyLimit<TIn, TOut>(
-	items: TIn[],
-	concurrency: number,
-	fn: (item: TIn, index: number) => Promise<TOut>,
-): Promise<TOut[]> {
-	if (items.length === 0) return [];
-	const limit = Math.max(1, Math.min(concurrency, items.length));
-	const results: TOut[] = new Array(items.length);
-	let nextIndex = 0;
-	const workers = new Array(limit).fill(null).map(async () => {
-		while (true) {
-			const current = nextIndex++;
-			if (current >= items.length) return;
-			results[current] = await fn(items[current], current);
-		}
-	});
-	await Promise.all(workers);
-	return results;
-}
-
 async function writePromptToTempFile(agentName: string, prompt: string): Promise<{ dir: string; filePath: string }> {
 	const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-subagent-"));
 	const safeName = agentName.replace(/[^\w.-]+/g, "_");
@@ -346,7 +386,19 @@ type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
 
 type DispatchDefaults = ModelDefaults;
 
+function validateAgent(agents: AgentConfig[], agentName: string, task: string, dispatchDefaults: DispatchDefaults, step?: number): SingleResult | undefined {
+	const agent = agents.find((a) => a.name === agentName);
+	const selection = dispatchDefaults.profile ?? { name: DEFAULT_PROFILE, source: "default" as const };
+	const error = agent ? resolveAgentModel(agent, selection, dispatchDefaults).error :
+		`Unknown agent: "${agentName}". Available agents: ${agents.map((a) => `"${a.name}"`).join(", ") || "none"}.`;
+	if (!error) return undefined;
+	return { agent: agentName, agentSource: agent?.source ?? "unknown", task, exitCode: 1, messages: [], stderr: error,
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
+		...(agent ? { profile: selection.name } : {}), step };
+}
+
 async function runSingleAgent(
+	scheduler: JobScheduler,
 	defaultCwd: string,
 	dispatchDefaults: DispatchDefaults,
 	agents: AgentConfig[],
@@ -358,38 +410,11 @@ async function runSingleAgent(
 	onUpdate: OnUpdateCallback | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
 ): Promise<SingleResult> {
-	const agent = agents.find((a) => a.name === agentName);
-
-	if (!agent) {
-		const available = agents.map((a) => `"${a.name}"`).join(", ") || "none";
-		return {
-			agent: agentName,
-			agentSource: "unknown",
-			task,
-			exitCode: 1,
-			messages: [],
-			stderr: `Unknown agent: "${agentName}". Available agents: ${available}.`,
-			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-			step,
-		};
-	}
-
+	const validation = validateAgent(agents, agentName, task, dispatchDefaults, step);
+	if (validation) return validation;
+	const agent = agents.find((a) => a.name === agentName)!;
 	const selection = dispatchDefaults.profile ?? { name: DEFAULT_PROFILE, source: "default" as const };
 	const resolved = resolveAgentModel(agent, selection, dispatchDefaults);
-
-	if (resolved.error) {
-		return {
-			agent: agentName,
-			agentSource: agent.source,
-			task,
-			exitCode: 1,
-			messages: [],
-			stderr: resolved.error,
-			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
-			profile: selection.name,
-			step,
-		};
-	}
 
 	const args: string[] = ["--mode", "json", "-p", "--no-session"];
 	const model = resolved.model;
@@ -443,17 +468,20 @@ async function runSingleAgent(
 		}
 
 		args.push(`Task: ${task}`);
+		if (signal?.aborted) throw new Error("Subagent was aborted");
 
-		const exitCode = await new Promise<number>((resolve) => {
+		const exitCode = await scheduler.whenResumed(signal!, () => new Promise<number>((resolve) => {
 			const invocation = getPiInvocation(args);
 			const proc = spawn(invocation.command, invocation.args, {
 				cwd: cwd ?? defaultCwd,
 				shell: false,
 				stdio: ["ignore", "pipe", "pipe"],
+				detached: process.platform !== "win32",
 			});
 			let buffer = "";
 			let killRequested = false;
 			let settled = false;
+			let cleanup: Promise<void> | undefined;
 			let idleTimer: ReturnType<typeof setTimeout> | undefined;
 			let toolTimer: ReturnType<typeof setTimeout> | undefined;
 			let toolsInFlight: ReadonlySet<string> = new Set();
@@ -471,10 +499,8 @@ async function runSingleAgent(
 				killRequested = true;
 				currentResult.stopReason = "error";
 				currentResult.errorMessage = reason;
-				proc.kill("SIGTERM");
-				const hardKill = setTimeout(() => {
-					if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
-				}, 5000);
+				cleanup = proc.pid ? cleanupOwnedTree(proc.pid) : Promise.resolve();
+				void cleanup.then(() => settle(1));
 			};
 
 			const armIdleTimer = () => {
@@ -582,11 +608,13 @@ async function runSingleAgent(
 
 			proc.on("close", (code) => {
 				if (buffer.trim()) processLine(buffer);
-				settle(code ?? 0);
+				if (cleanup) void cleanup.then(() => settle(code ?? 1));
+				else settle(code ?? 0);
 			});
 
 			proc.on("error", () => {
-				settle(1);
+				if (cleanup) void cleanup.then(() => settle(1));
+				else settle(1);
 			});
 
 			if (signal) {
@@ -598,7 +626,7 @@ async function runSingleAgent(
 				else signal.addEventListener("abort", onAbort, { once: true });
 				proc.on("close", () => signal.removeEventListener("abort", onAbort));
 			}
-		});
+		}));
 
 		currentResult.exitCode = exitCode;
 		if (wasAborted) throw new Error("Subagent was aborted");
@@ -676,6 +704,7 @@ const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
 });
 
 const SubagentParams = Type.Object({
+	background: Type.Optional(Type.Boolean({ description: "TUI background dispatch (default true); false waits inline." })),
 	agent: Type.Optional(Type.String({ description: "Name of the agent to invoke (for single mode)" })),
 	task: Type.Optional(Type.String({ description: "Task to delegate (for single mode)" })),
 	tasks: Type.Optional(Type.Array(TaskItem, { description: "Array of {agent, task} for parallel execution" })),
@@ -691,11 +720,47 @@ const SubagentParams = Type.Object({
 });
 
 export default function (pi: ExtensionAPI) {
+	let scheduler = new JobScheduler(MAX_CONCURRENCY);
+	let outbox: string[] = [];
+	const flush = (ctx: { isIdle(): boolean }) => {
+		if (scheduler.isClosed || !ctx.isIdle() || outbox.length === 0) return;
+		const content = outbox.shift()!;
+		pi.sendMessage({ customType: "sassy-subagent-result", content, display: true }, { triggerTurn: true });
+	};
+	pi.on("agent_settled", (_event, ctx) => flush(ctx));
+	let mode: "ask" | "work" = "work";
+	let lastActivity = "";
+	const activity = () => {
+		const counts = { active: scheduler.active, pending: scheduler.pending };
+		const key = `${counts.active}:${counts.pending}`;
+		if (key !== lastActivity) { lastActivity = key; pi.events.emit("sassy:subagent-activity", counts); }
+	};
+	pi.events.on("sassy:mode", (event: unknown) => {
+		const next = (event as { mode?: unknown })?.mode;
+		if (next !== "ask" && next !== "work") return;
+		mode = next;
+		scheduler.setPaused(mode === "ask");
+		activity();
+	});
+	const warn = async (_event: unknown, ctx: any) => {
+		if (!scheduler.active && !scheduler.pending) return;
+		if (ctx.hasUI && !(await ctx.ui.confirm("Leave session?", "Running and queued subagents will be cancelled."))) return { cancel: true };
+	};
+	pi.on("session_before_switch", warn);
+	pi.on("session_before_fork", warn);
+	pi.on("session_shutdown", () => { scheduler.shutdown(); outbox = []; activity(); });
+	pi.on("session_start", () => {
+		if (scheduler.isClosed) scheduler = new JobScheduler(MAX_CONCURRENCY);
+		scheduler.setPaused(mode === "ask");
+		lastActivity = "";
+		activity();
+	});
 	pi.registerTool({
 		name: "subagent",
 		label: "Subagent",
 		description: [
 			"Delegate tasks to specialized subagents with isolated context.",
+			"TUI dispatches run in the background by default. Yield without polling; continue dependent work only after completion confirms success. Set background:false to wait inline.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
 			"Agents with profiles run the profile selected by the `profile` parameter, PI_SASSY_PROFILE, or the sassy.profile setting; agents with a plain model pin it.",
 			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
@@ -704,6 +769,7 @@ export default function (pi: ExtensionAPI) {
 		parameters: SubagentParams,
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			const owner = scheduler;
 			const agentScope: AgentScope = params.agentScope ?? "user";
 			const selection = resolveProfileSelection(params.profile, pi.getSettings());
 			const dispatchDefaults: DispatchDefaults = {
@@ -772,6 +838,30 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 
+			if (params.tasks && params.tasks.length > MAX_PARALLEL_TASKS) return {
+				content: [{ type: "text", text: `Too many parallel tasks (${params.tasks.length}). Max is ${MAX_PARALLEL_TASKS}.` }], details: makeDetails("parallel")([]),
+			};
+			if (mode === "ask" || owner.isClosed || scheduler !== owner) return {
+				content: [{ type: "text", text: mode === "ask" ? "Subagent launches are blocked in Ask mode." : "Subagent session is closed." }],
+				details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]), isError: true,
+			};
+			if (params.agent && params.task) {
+				const invalid = validateAgent(agents, params.agent, params.task, dispatchDefaults);
+				if (invalid) return { content: [{ type: "text", text: `Agent failed: ${getResultOutput(invalid)}` }], details: makeDetails("single")([invalid]), isError: true };
+			}
+			const background = ctx.mode === "tui" && params.background !== false;
+			const update = background ? undefined : onUpdate;
+			const dispatchController = new AbortController();
+			const dispatchSignal = !background && signal ? AbortSignal.any([signal, dispatchController.signal]) : dispatchController.signal;
+			const runScheduled = async (defaults: DispatchDefaults, agent: string, task: string, cwd: string | undefined, step: number | undefined, onChildUpdate: OnUpdateCallback | undefined, details: (results: SingleResult[]) => SubagentDetails) => {
+				const promise = owner.run(async (sessionSignal) => {
+					if (scheduler === owner) activity();
+					return runSingleAgent(owner, ctx.cwd, defaults, agents, agent, task, cwd, step, sessionSignal, onChildUpdate, details);
+				}, dispatchSignal);
+				if (scheduler === owner) activity();
+				try { return await promise; } finally { if (scheduler === owner) activity(); }
+			};
+			const dispatch = async () => {
 			if (params.chain && params.chain.length > 0) {
 				const results: SingleResult[] = [];
 				let previousOutput = "";
@@ -781,13 +871,13 @@ export default function (pi: ExtensionAPI) {
 					const taskWithContext = step.task.replace(/\{previous\}/g, previousOutput);
 
 					// Create update callback that includes all previous results
-					const chainUpdate: OnUpdateCallback | undefined = onUpdate
+					const chainUpdate: OnUpdateCallback | undefined = update
 						? (partial) => {
 								// Combine completed results with current streaming result
 								const currentResult = partial.details?.results[0];
 								if (currentResult) {
 									const allResults = [...results, currentResult];
-									onUpdate({
+									update!({
 										content: partial.content,
 										details: makeDetails("chain")(allResults),
 									});
@@ -795,15 +885,12 @@ export default function (pi: ExtensionAPI) {
 							}
 						: undefined;
 
-					const result = await runSingleAgent(
-						ctx.cwd,
+					const result = await runScheduled(
 						withProfile(dispatchDefaults, step.profile),
-						agents,
 						step.agent,
 						taskWithContext,
 						step.cwd,
 						i + 1,
-						signal,
 						chainUpdate,
 						makeDetails("chain"),
 					);
@@ -827,22 +914,11 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (params.tasks && params.tasks.length > 0) {
-				if (params.tasks.length > MAX_PARALLEL_TASKS)
-					return {
-						content: [
-							{
-								type: "text",
-								text: `Too many parallel tasks (${params.tasks.length}). Max is ${MAX_PARALLEL_TASKS}.`,
-							},
-						],
-						details: makeDetails("parallel")([]),
-					};
-
 				// Track all results for streaming updates
-				const allResults: SingleResult[] = new Array(params.tasks.length);
+				const allResults: SingleResult[] = update ? new Array(params.tasks.length) : [];
 
 				// Initialize placeholder results
-				for (let i = 0; i < params.tasks.length; i++) {
+				for (let i = 0; update && i < params.tasks.length; i++) {
 					allResults[i] = {
 						agent: params.tasks[i].agent,
 						agentSource: "unknown",
@@ -855,10 +931,10 @@ export default function (pi: ExtensionAPI) {
 				}
 
 				const emitParallelUpdate = () => {
-					if (onUpdate) {
+					if (update) {
 						const running = allResults.filter((r) => r.exitCode === -1).length;
 						const done = allResults.filter((r) => r.exitCode !== -1).length;
-						onUpdate({
+						update!({
 							content: [
 								{ type: "text", text: `Parallel: ${done}/${allResults.length} done, ${running} running...` },
 							],
@@ -867,29 +943,30 @@ export default function (pi: ExtensionAPI) {
 					}
 				};
 
-				const results = await mapWithConcurrencyLimit(params.tasks, MAX_CONCURRENCY, async (t, index) => {
-					const result = await runSingleAgent(
-						ctx.cwd,
+				const results = await Promise.all(params.tasks.map(async (t, index): Promise<SingleResult> => {
+					try {
+					const result = await runScheduled(
 						withProfile(dispatchDefaults, t.profile),
-						agents,
 						t.agent,
 						t.task,
 						t.cwd,
 						undefined,
-						signal,
-						// Per-task update callback
-						(partial) => {
+						update ? (partial) => {
 							if (partial.details?.results[0]) {
 								allResults[index] = partial.details.results[0];
 								emitParallelUpdate();
 							}
-						},
+						} : undefined,
 						makeDetails("parallel"),
 					);
-					allResults[index] = result;
-					emitParallelUpdate();
+					if (update) { allResults[index] = result; emitParallelUpdate(); }
 					return result;
-				});
+					} catch (error) {
+						const result: SingleResult = { agent: t.agent, agentSource: agents.find((a) => a.name === t.agent)?.source ?? "unknown", task: t.task, exitCode: 1, messages: [], stderr: String(error), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 } };
+						if (update) { allResults[index] = result; emitParallelUpdate(); }
+						return result;
+					}
+				}));
 
 				const successCount = results.filter((r) => !isFailedResult(r)).length;
 				const summaries = results.map((r) => {
@@ -911,16 +988,13 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (params.agent && params.task) {
-				const result = await runSingleAgent(
-					ctx.cwd,
+				const result = await runScheduled(
 					dispatchDefaults,
-					agents,
 					params.agent,
 					params.task,
 					params.cwd,
 					undefined,
-					signal,
-					onUpdate,
+					update,
 					makeDetails("single"),
 				);
 				const isError = isFailedResult(result);
@@ -943,6 +1017,21 @@ export default function (pi: ExtensionAPI) {
 				content: [{ type: "text", text: `Invalid parameters. Available agents: ${available}` }],
 				details: makeDetails("single")([]),
 			};
+			};
+			if (!background) return dispatch();
+			const id = randomUUID();
+			void dispatch().then((result) => {
+				if (owner.isClosed || scheduler !== owner) return;
+				const state = result.isError || result.details.results.some(isFailedResult) ? "failed" : "completed";
+				const text = result.content.map((part) => part.type === "text" ? part.text : "").join("\n");
+				outbox.push(`Background subagent ${id} ${state}:\n\n${text}`);
+				flush(ctx);
+			}).catch((error) => {
+				if (owner.isClosed || scheduler !== owner) return;
+				outbox.push(`Background subagent ${id} failed: ${String(error)}`);
+				flush(ctx);
+			});
+			return { content: [{ type: "text", text: `Background subagent ${id} started. Yield; its outcome will arrive automatically.` }], details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]) };
 		},
 
 		renderCall(args, theme, _context) {

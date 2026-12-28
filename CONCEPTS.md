@@ -42,7 +42,11 @@ The Pi `handoff` extension. `/handoff <goal>` asks the current model for a self-
 
 ## Subagent
 
-The `subagent` tool. It spawns a separate `pi` process per task so each task gets an isolated context window, then returns compact output. Modes are single, parallel, and chain. A chain replaces `{previous}` with the prior task's result.
+The `subagent` tool. It spawns a separate `pi` process per task so each task gets an isolated context window. Modes are single, parallel, and chain. A chain replaces `{previous}` with the prior task's result.
+
+## Background dispatch
+
+A TUI subagent dispatch that returns a job ID after authorization and delivers one eventual outcome to its owning chat. Jobs share a session concurrency budget and do not persist across sessions. Explicit foreground and non-interactive dispatches wait for results inline. Running workers remain unrestricted when the main chat enters Ask mode; queued launches pause.
 
 ## Idle watchdog
 

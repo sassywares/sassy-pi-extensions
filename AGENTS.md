@@ -39,7 +39,8 @@ sassy-pi-extensions/
 │   │   └── index.ts
 │   └── subagent/
 │       ├── agents.ts
-│       └── index.ts
+│       ├── index.ts
+│       └── jobs.ts
 ├── .github/workflows/
 │   └── publish.yml
 ├── .agents/skills/
@@ -106,6 +107,7 @@ Rules:
 
 - **Never reintroduce a provider branch.** Preserve existing pins and profiles; don't add concrete model or provider choices to the bundled roles.
 - **The idle watchdog never fires while a tool runs, but a tool ceiling does.** `extensions/subagent/index.ts` tracks the set of in-flight `toolCallId`s from the child's `tool_execution_start`/`tool_execution_end` events (`nextToolsInFlight`: a duplicate start is harmless, an end for an unknown id is ignored, and `turn_end` clears the set because Pi awaits every tool before ending a turn, so a missed end cannot pause the watchdog for the rest of the run) and `watchdogTimeoutFor` picks the timer: the idle timeout (`PI_SUBAGENT_IDLE_TIMEOUT_MS`, default 2 min) when the set is empty, otherwise the tool ceiling (`PI_SUBAGENT_TOOL_TIMEOUT_MS`, default 30 min, `0` disables only the ceiling). Tools do not reliably have their own timeout (Pi's bash has none by default), so the ceiling is the backstop. The ceiling starts when the first tool begins, is not reset by tool output, and clears when the last tool ends; the full idle window then restarts. Abort and kill paths are unchanged. Telemetry records `watchdogPhase` (`"idle"`, `"tool"`, or `null` when not watchdog-killed).
+- **Subagent jobs belong to the session.** `jobs.ts` shares a FIFO child-process budget (default three) across dispatches. TUI dispatches default to background; print and explicit foreground dispatches wait inline. Ask mode blocks new launches and pauses the queue, but running children remain unrestricted. Shutdown cancels work and suppresses stale delivery.
 - **A missing profile is an error, never a fallback.** `resolveAgentModel` in `extensions/subagent/agents.ts` keeps that guarantee; do not soften it.
 - **The default profile name is `deepseek`.** It affects model selection only for profiled definitions. A label in an individual result is not evidence that an unpinned definition used a profile.
 - **Bundled roster edits do not belong here.** Make those in `sassy-skills`.
@@ -163,6 +165,7 @@ There is no test runner. Verify manually:
 - `/title`, `/title <text>`, automatic naming, and `PI_AUTO_TITLE=0`.
 - `/handoff <goal>` opens an editable prompt in a new session for manual submission; mode-like text is part of the goal, not a command option.
 - `subagent` runs a single task and a chain using `{previous}` against disposable definitions; a project-scope dispatch selects the intended project definition without changing any user definition.
+- Start a long background worker, chat and interrupt an unrelated response; verify one eventual outcome. Check shared concurrency, queueing, inline and print behavior, session-switch cancellation, and Ask warnings, blocked launches and paused queue while running workers continue.
 - A fixture dispatch with a known profile uses its declared model; the same dispatch with a missing profile fails with the available names. Check environment and merged-settings precedence only in disposable configuration.
 - `/modes` reports `sandbox-exec` or `bwrap`, and the footer's right-aligned mode matches.
 - The usage extension owns three responsive monochrome theme-dim main rows: home-abbreviated location, statistics and provider/model, then context and right-aligned mode, while preserving other extension statuses. Check full-model context percentage, the single-space valid compaction threshold marker and absence of a raw token pair. Compare Codex and Anthropic reported windows and DeepSeek balance with their sources; test account switches, expiry, narrow widths and silent failures. Confirm idle countdowns do not issue network requests.

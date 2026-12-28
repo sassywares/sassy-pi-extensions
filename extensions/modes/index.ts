@@ -35,7 +35,7 @@ const ASK_PROMPT = `[ASK MODE ACTIVE]
 You are in ask mode: reading, searching, and answering only.
 
 Rules:
-- Do not modify files. The edit and write tools are not available.
+- Do not modify files or launch subagents. The edit and write tools are not available.
 - bash runs inside a read-only sandbox. Reading, searching, git history, and network access work; anything that writes fails with a permission error. Do not retry a failed write - report the limitation instead.
 - Answer from evidence: cite file paths with line numbers, and URLs for web results.
 - This instruction overrides earlier turns. If the conversation shows file edits, write tools, or unrestricted bash, that happened before ask mode was enabled and says nothing about the current turn.
@@ -61,6 +61,13 @@ export default function modesExtension(pi: ExtensionAPI): void {
 	let backendChecked = false;
 	let workTools: string[] | undefined;
 	let announceWork = false;
+	let activity = { active: 0, pending: 0 };
+	pi.events.on("sassy:subagent-activity", (event: unknown) => {
+		const counts = event as { active?: unknown; pending?: unknown } | null;
+		if (typeof counts?.active === "number" && typeof counts.pending === "number") {
+			activity = { active: counts.active, pending: counts.pending };
+		}
+	});
 	const wrappedCalls = new Set<string>();
 
 	function configuredAskTools(): string[] {
@@ -68,7 +75,7 @@ export default function modesExtension(pi: ExtensionAPI): void {
 			.split(",")
 			.map((name) => name.trim())
 			.filter((name) => name.length > 0);
-		return [...new Set([...ASK_TOOLS, ...extra])];
+		return [...new Set([...ASK_TOOLS, ...extra])].filter((name) => name !== "subagent");
 	}
 
 	/** Ask toolset, restricted to tools that actually exist in this session. */
@@ -85,6 +92,7 @@ export default function modesExtension(pi: ExtensionAPI): void {
 		const text = mode === "work" ? "work" : "ask";
 		ctx.ui.setStatus("modes", ctx.ui.theme.fg("dim", text));
 		pi.events.emit("modes:change", mode);
+		pi.events.emit("sassy:mode", { mode });
 	}
 
 	pi.events.on("modes:request", () => pi.events.emit("modes:change", mode));
@@ -97,9 +105,18 @@ export default function modesExtension(pi: ExtensionAPI): void {
 		];
 		if (mode === "ask") {
 			lines.push(`Allowed tools: ${askToolset().join(", ") || "(none)"}`);
+			if (hasWorkers()) lines.push(workerWarning());
 		}
 		lines.push("", "Toggle: alt+m, /ask, /work");
 		return lines.join("\n");
+	}
+
+	function hasWorkers(): boolean {
+		return activity.active > 0 || activity.pending > 0;
+	}
+
+	function workerWarning(): string {
+		return `Subagents: ${activity.active} running, ${activity.pending} queued. Running workers can still modify files; queued work is paused until work mode.`;
 	}
 
 	/** Detect a backend at most once per session, on first use. */
@@ -125,10 +142,11 @@ export default function modesExtension(pi: ExtensionAPI): void {
 			pi.setActiveTools(askToolset());
 			updateStatus(ctx);
 			persist();
+			const warning = hasWorkers() ? ` ${workerWarning()}` : "";
 			if (backend) {
-				ctx.ui.notify(`Ask mode: no changes. bash is read-only (${backend.id}).`, "info");
+				ctx.ui.notify(`Ask mode: main chat is read-only; bash uses ${backend.id}.${warning}`, warning ? "warning" : "info");
 			} else {
-				ctx.ui.notify(`Ask mode: no changes, and bash is disabled. ${backendReason}`, "warning");
+				ctx.ui.notify(`Ask mode: main chat is read-only, and bash is disabled. ${backendReason}${warning}`, "warning");
 			}
 			return;
 		}
@@ -190,7 +208,7 @@ export default function modesExtension(pi: ExtensionAPI): void {
 			return undefined;
 		}
 
-		if (configuredAskTools().includes(event.toolName)) return undefined;
+		if (event.toolName !== "subagent" && configuredAskTools().includes(event.toolName)) return undefined;
 
 		return {
 			block: true,
@@ -216,13 +234,13 @@ export default function modesExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("before_agent_start", async (event) => {
-		if (event.messageType !== "user") return undefined;
+		if (event.messageType !== "user" && event.message.customType !== "sassy-subagent-result") return undefined;
 
 		if (mode === "ask") {
 			return {
 				message: {
 					customType: ASK_CONTEXT_TYPE,
-					content: ASK_PROMPT,
+					content: hasWorkers() ? `${ASK_PROMPT}\n\n${workerWarning()}` : ASK_PROMPT,
 					display: false,
 				},
 			};

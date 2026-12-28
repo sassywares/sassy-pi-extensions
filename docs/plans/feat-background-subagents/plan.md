@@ -1,0 +1,152 @@
+---
+type: feat
+status: active
+created: 2026-12-28
+updated: 2026-12-28
+---
+
+# Background subagents
+
+## Intent
+Keep Pi's main chat responsive while delegated work and the commands running inside it continue. Asking the main agent a question must not require aborting or restarting a worker.
+
+## Decisions
+- D1: Extend our existing `subagent` tool rather than install a second delegation system. Keep child processes and the Sassy role definitions and profiles (user-approved following the extension comparison; `extensions/subagent/agents.ts:97–127`).
+- D2: Give background work its own cancellation lifetime and report completion to the originating main chat without polling. The existing child process is already isolated; awaiting it and forwarding the parent's signal are what block chat and cancel the worker (user-approved; `extensions/subagent/index.ts:446–453,590–605,790–810,870–891,910–930`).
+
+- D3: Background by default, not opt-in or controlled by a global setting. The main agent remains available and resumes dependent work automatically on actual completion, never merely on receipt of a job ID (user-directed, option 1).
+
+- D4: Include P1–P4: background dispatch, live status and cancellation, Ctrl+Shift+B handoff and RPC steering. This release should let the user talk to the main agent and redirect a worker without restarting it (user-directed, scope option 1).
+
+- D5: Jobs belong to the originating session, not a persistent process manager. Survive chat and main-turn interruptions; warn before a session change when possible. On session replacement, reload or exit, stop queued and running work and suppress late deliveries to any new session (user-directed, lifetime option 1). No cross-session reconnect or job persistence.
+
+- D6: Entering Ask mode makes the main agent read-only without interrupting running workers. Warn that they can still modify files. Block new launches and steering while in Ask mode (user-directed, Ask mode option 1; `extensions/modes/index.ts:114–142`).
+
+- D7: Default to three concurrently running background subagents per main session, not two. Count individual children across dispatches, not job IDs or the main chat. Keep `PI_SUBAGENT_CONCURRENCY` configurable; queue excess work (user-directed; the old limit is per parallel batch at `extensions/subagent/index.ts:47,870`).
+- D8: Detaching and returning must be seamless. Keep the same worker identity, progress and context visible across transitions; never leave the user uncertain which conversation is active or how to return (user-directed).
+
+- D9: Use sketch A, a compact live list directly above the editor. Each row shows status, role, current activity, cumulative ↑ input and ↓ output tokens, then elapsed time. Use the existing usage counters and compact number formatting (`extensions/subagent/index.ts:119–142,542–543`). Include the running count and `↓ inspect · /agents` hint (user-directed over B and C).
+- D10: Use Ctrl+Shift+B for foreground handoff; never intercept plain Ctrl+B. The user's tmux prefix is Ctrl+B. Only a distinct modified key event is eligible, not a guessed Shift from a legacy control byte (user-directed; Pi 1.11 `docs/tmux.md:13–22`).
+
+- D11: From an empty editor ↓ selects the live list, ↑/↓ navigates, Enter opens the selected conversation, and Esc returns to main. `/agents` exposes running and finished workers. Preserve drafts and scroll positions, including when a worker finishes while being viewed. Viewing a worker does not re-block the main agent. Ctrl+Shift+B is handoff only, not a view toggle (user-approved navigation).
+
+## Constraints
+- Keep single, parallel and `{previous}` chain semantics, project trust checks, profile errors, idle and tool watchdogs, concurrency safeguards and telemetry (`README.md:116–140`, `CONCEPTS.md:39–57`). Starting work is not evidence that it succeeded.
+- Ask mode blocks new subagent launches (`extensions/modes/index.ts:22–23,176–197`). Ctrl+B is normally cursor-left in Pi (`docs/keybindings.md:57`) and a tmux prefix; preserve it at all times.
+
+## Deferred
+- F1: Standalone background Bash jobs belong to separate future work (user-deferred, scope option 1). A command already running inside a background worker stays part of that worker. An unrelated foreground tool in the main turn can still delay the main agent's reply.
+
+## Assumptions
+
+## Phase tracking
+
+| Phase | Goal | Status |
+|-------|------|--------|
+| P1 | Chat during a background dispatch | In progress |
+| P2 | Monitor and cancel individual agents | Pending |
+| P3 | Move foreground work to the background without a restart | Pending |
+| P4 | Redirect a running agent via RPC | Pending |
+
+## Phases
+
+### P1 — Chat during a background dispatch
+
+**Goal:** Answer an unrelated prompt before a delegated job finishes, then receive its real outcome.
+
+**Why this slice:** It demonstrates the user's main goal in the same Pi session, without changing how Pi itself schedules tool calls.
+
+**Review:** logic
+
+**Work (vertical):**
+- Default dispatch to background in the main chat. Return a job ID promptly after validation and authorization, retain the child's progress independently of the returned tool call and deliver one outcome to the owning chat.
+- Share the concurrency budget across background dispatches. Start three children by default and admit queued work as slots open. Preserve the separate eight-task batch limit. Update the documented default and cover overrides.
+- Instruct the main agent to yield instead of polling and resume dependent work only once its prerequisites have actually succeeded. Test the default without a background flag.
+- On entry to Ask mode with active workers, explain the read-only boundary accurately in the UI and model context. Preserve running work and enforce the launch restriction for all entry points including automatic continuation.
+- Warn before leaving a session with live work when Pi offers a cancellable hook. A declined switch leaves the jobs intact. On shutdown, prevent further starts, cancel queued work, terminate owned children and their commands, and prevent stale callbacks reaching the next chat.
+- Keep the existing inline result contract for non-interactive print callers (`extensions/subagent/index.ts:394` starts children with `-p --no-session`). Preserve one aggregate outcome per parallel dispatch and stop a failed chain at its failing step. Do not begin queued steps while Ask mode blocks new launches.
+- Cover cancellation, shutdown and completion races with controlled child fixtures. Document the foreground/background distinction and observable limits.
+
+**Done when:** Chat responds during a child's long command, interrupting the main chat leaves the worker intact, and the original result reaches the main agent once without a poll or restart.
+
+#### QA — P1 (Manual)
+
+| ID | Check | Mode | Status | Notes |
+|----|-------|------|--------|-------|
+| P1-Q1 | Start a worker without specifying background mode, with a long command and a unique completion marker. Ask the main agent a question; receive its answer before the marker, then see the marker once without prompting again. | Manual | Pending | |
+| P1-Q2 | Interrupt an unrelated main response during a background command. Verify the same worker finishes without a restart. | Manual | Pending | |
+| P1-Q3 | Decline a session switch and verify work continues. Then accept a switch, reload or quit with running and queued jobs. Verify no owned command survives, no queued task starts and no result appears in the replacement session. | Manual | Pending | |
+| P1-Q4 | Switch to Ask mode during a running worker. Verify the warning, continued progress and read-only main chat. A new delegation is blocked until Work mode. | Manual | Pending | |
+| P1-Q5 | With no override, launch two independent two-worker batches with overlapping long commands. Verify only three workers run at once and the fourth starts as a slot opens. Repeat with a lower configured limit. | Manual | Pending | |
+| P1-Q6 | Check print-mode dispatch returns the actual result, a mixed parallel batch reports once with each outcome, and a failed chain does not start its next step. | Manual | Pending | |
+
+### P2 — Monitor and cancel individual agents
+
+**Goal:** See which agents are working and stop a specific one without aborting the rest.
+
+**Why this slice:** A detached job needs an accessible status and stop control independent of the main turn.
+
+**Review:** logic
+
+**Work (vertical):**
+- Render the compact above-editor list with per-worker ↑ input and ↓ output before elapsed time. Refresh totals on reported usage, not estimated streaming counts. Show live agent status, expose `/agents` for inspection and individual cancellation, and distinguish success, failure, timeout and cancellation in results.
+- Support ↓ from the empty main editor, ↑/↓ selection, Enter into the live worker conversation, and Esc back to main. Label the active conversation and return key, preserve drafts and scroll positions, and never move focus on completion. Hide the idle widget; let `/agents` reopen completed results in this session. Keep the list legible at narrow widths.
+- Test targeted cancellation with concurrent workers and document the controls.
+
+**Done when:** The user can distinguish two workers with the same role, cancel one and receive the other's actual output.
+
+#### QA — P2 (Manual)
+
+| ID | Check | Mode | Status | Notes |
+|----|-------|------|--------|-------|
+| P2-Q1 | Start two workers with different tasks. Open `/agents`, cancel one and check that the other finishes normally and both statuses are accurate. | Manual | Pending | |
+| P2-Q2 | Run multiple workers for several turns. Verify compact ↑ input and ↓ output before elapsed time on each row, matching that worker's reported usage without double counting. | Manual | Pending | |
+| P2-Q3 | Navigate from the empty editor to a worker and back. Use `/agents` to revisit a finished worker. Verify draft and scroll state survive and completion does not steal focus or block main. | Manual | Pending | |
+
+### P3 — Hand off foreground work
+
+**Goal:** Move a running foreground subagent call into the background with Ctrl+Shift+B.
+
+**Why this slice:** A user can change their mind about waiting without losing work.
+
+**Review:** logic
+
+**Work (vertical):**
+- Provide an explicit foreground path and transfer the same run to background ownership on Ctrl+Shift+B. Resolve the foreground call without terminating its child or duplicating the final result.
+- Keep the run ID and task label stable. Provide an explicit return path to the same worker and back to the main conversation, preserving the user's draft and clearly indicating the active target. Handle completion during a transition without losing the result.
+- Provide a command fallback for terminals without a distinct Ctrl+Shift+B. Test handoff racing completion and normal editor shortcuts. Document when the key is available.
+
+**Done when:** The main chat becomes available while the same child continues, and completion is reported once.
+
+#### QA — P3 (Manual)
+
+| ID | Check | Mode | Status | Notes |
+|----|-------|------|--------|-------|
+| P3-Q1 | Start a foreground worker with a long command, press Ctrl+Shift+B, ask a question and verify the original command completes once without a restart. Check plain Ctrl+B still activates tmux's prefix or Pi cursor-left outside tmux, even during a foreground run. | Manual | Pending | |
+
+### P4 — Redirect a running agent
+
+**Goal:** Tell the main agent to send a new instruction to a specific running worker via Pi RPC.
+
+**Why this slice:** A correction can reach the worker without losing its context or aborting the current command.
+
+**Review:** logic
+
+**Work (vertical):**
+- Support steering through the main agent and directly in the selected worker conversation. Use Pi's bidirectional RPC for steering. Distinguish queued input from an instruction already acted upon, and handle missing or finished targets clearly.
+- Reject steering in Ask mode at every entry point. Test targeting and delivery at a tool boundary, regression-test profile and watchdog behavior, and document steering limits.
+
+**Done when:** The addressed worker follows the new instruction after its current tool finishes, without a restart or any instruction leaking to a sibling.
+
+#### QA — P4 (Manual)
+
+| ID | Check | Mode | Status | Notes |
+|----|-------|------|--------|-------|
+| P4-Q1 | While two workers are running long commands, ask the main agent to change only one worker's final marker. Verify the same workers finish with the expected distinct markers. | Manual | Pending | |
+| P4-Q2 | In Ask mode, try to steer a running worker. Verify no instruction reaches it. Switch back to Work mode and verify steering is available. | Manual | Pending | |
+| P4-Q3 | Send an instruction directly in the selected conversation. Confirm the target is clear, the instruction reaches that worker after its current tool and Esc returns to the original draft. | Manual | Pending | |
+
+## Revisions
+
+| R | Date | Class | Target | Summary | Status |
+|---|------|-------|--------|---------|--------|

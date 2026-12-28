@@ -135,13 +135,15 @@ A requested profile missing from a profiled agent is an error naming the profile
 
 For bundled Sassy Skills roles, pass the scout's grounding-file path rather than its contents. The [Sassy Skills harness reference](https://github.com/sassywares/sassy-skills/blob/main/skills/sassy-setup/references/harness.md#temp-files) defines the `/tmp/sassywares/grounding/` path, freshness checks, and bounded wait.
 
-Parallel dispatch defaults to two concurrent subagents. A three-worker MiniMax M3.1 Flash batch showed stream stalls and request timeouts under load; DeepSeek Flash was fine with four. Raise the limit with `PI_SUBAGENT_CONCURRENCY` for a DeepSeek-only dispatch.
+In the interactive TUI, dispatches default to background: after validation and authorization the tool returns a job ID, and one eventual outcome is delivered to the originating chat. Yield without polling and wait for successful completion before dependent work. Set `background: false` to wait inline; non-interactive callers always wait inline. Parallel results are aggregated once, and a chain stops on failure.
 
-A watchdog kills a subagent when it emits no output for two minutes, which catches provider streams that hang after a partial response. It is paused while any tool is executing (tracked as the set of in-flight tool call ids from the child's `tool_execution_start` and `tool_execution_end` events, so parallel tool calls count and a turn boundary clears any missed end), because a silent tool such as a long test run is not a hang; while tools run, a separate, much longer ceiling (30 minutes) bounds the tool phase instead, since Pi's bash has no default timeout and tool output does not reset it. Once no tool is running, the full idle window restarts. Completed runs append one JSON line to `~/.pi/agent/subagent-runs.jsonl` with model, profile, thinking level, wall time, model time, tool time, turns, error turns, retries, token usage, cost, and the watchdog outcome (`watchdogKilled`, plus `watchdogPhase`: `idle`, `tool`, or `null`). Use it to compare models instead of reconstructing runs from session files.
+The session shares a FIFO concurrency budget of three child processes across dispatches; excess work queues. `PI_SUBAGENT_CONCURRENCY` changes the limit; parallel batches remain limited to eight tasks. Provider capacity varies. Session switches and forks warn when work is live where confirmation is available; shutdown cancels queued and running work and suppresses late delivery to another session. Jobs do not persist across sessions.
+
+A watchdog kills a subagent when it emits no output for two minutes, which catches provider streams that hang after a partial response. It is paused while any tool is executing (tracked as the set of in-flight tool call ids from the child's `tool_execution_start` and `tool_execution_end` events, so parallel tool calls count and a turn boundary clears any missed end), because a silent tool such as a long test run is not a hang; while tools run, a separate, much longer ceiling (30 minutes) bounds the tool phase instead, since Pi's bash has no default timeout and tool output does not reset it. Once no tool is running, the full idle window restarts. On cancellation or watchdog termination, POSIX cleanup snapshots descendants before signalling them and the child process group, then sends a bounded delayed kill; Windows uses `taskkill /T /F`. Cleanup is best-effort and cannot catch descendants created after the snapshot. Completed runs append one JSON line to `~/.pi/agent/subagent-runs.jsonl` with model, profile, thinking level, wall time, model time, tool time, turns, error turns, retries, token usage, cost, and the watchdog outcome (`watchdogKilled`, plus `watchdogPhase`: `idle`, `tool`, or `null`). Use it to compare models instead of reconstructing runs from session files.
 
 ### Modes
 
-Two modes, toggled with `alt+m` or `/ask` and `/work`. Ask mode makes it safe to think out loud; work mode is pi as usual.
+Two modes, toggled with `alt+m` or `/ask` and `/work`. Ask mode restricts the main chat; work mode is pi as usual. Already running subagents are not sandboxed or stopped and may still modify files. New launches are blocked even if `subagent` is configured as an extra Ask tool; queued work waits for Work mode. The UI and model context warn when work is live.
 
 Ask mode enforces read-only access on two levels:
 
@@ -175,7 +177,7 @@ Allowance acquisition runs only while the live TUI footer is active. Credentials
 | `PI_MODES_BASH` | `auto` | Set to `off` to skip backend detection. Ask mode then runs without bash. |
 | `PI_MODES_ASK_TOOLS` | unset | Comma-separated extra tool names to allow in ask mode. |
 | `PI_SASSY_PROFILE` | unset | Profile selection for definitions with `profiles:`. Below the `profile` parameter and above the `sassy.profile` setting. |
-| `PI_SUBAGENT_CONCURRENCY` | `2` | Maximum parallel subagent processes. DeepSeek Flash handled 4; MiniMax M3.1 Flash stalled with 3. |
+| `PI_SUBAGENT_CONCURRENCY` | `3` | Maximum concurrent subagent processes shared across the session; excess tasks queue. |
 | `PI_SUBAGENT_IDLE_TIMEOUT_MS` | `120000` | Kill a subagent after this many milliseconds with no stdout/stderr events while no tool is executing (a running tool pauses it). Set to `0` to disable. |
 | `PI_SUBAGENT_TOOL_TIMEOUT_MS` | `1800000` | Kill a subagent when a tool phase (one or more tools in flight) runs this many milliseconds without finishing. Output during the tool does not reset it. Set to `0` to disable only this ceiling. |
 | `PI_SUBAGENT_TELEMETRY` | `~/.pi/agent/subagent-runs.jsonl` | Telemetry JSONL path, or `0`/`off` to disable. |
@@ -190,7 +192,7 @@ Extensions run inside the pi process with the same OS permissions as pi. Review 
 - `auto-title` sends a short transcript of the opening turns to the model already selected for the session. Provider terms and data handling apply.
 - `/handoff` sends the conversation and your goal to the current model to generate the continuation prompt.
 - `subagent` starts additional Pi processes, not an OS sandbox. An explicit `tools:` list is passed to the child; without one, the child gets Pi's default tools, not the caller's selected tool list. The bundled roles rely on instructions unless the running harness applies separate restrictions.
-- `modes` ask mode denies local filesystem writes through the OS sandbox described above. It does not restrict network access, so a sandboxed command can still change remote state if it can authenticate. Work mode has no restrictions.
+- `modes` ask mode denies main-chat local filesystem writes through the OS sandbox described above. Previously started subagents remain unrestricted and can still write; queued launches are paused. It does not restrict network access, so a sandboxed command can still change remote state if it can authenticate. Work mode has no restrictions.
 - Usage requests use the active provider credential only against its fixed official endpoint, reject redirects, and keep credentials and cached data in memory only. Codex GET is skipped when an HTTP(S) or ALL proxy environment variable is set. Usage failures never block the session.
 - No credentials are stored by this package. `EXA_API_KEY` is read from the environment at call time.
 
@@ -217,7 +219,8 @@ sassy-pi-extensions/
 │   │   └── index.ts
 │   └── subagent/
 │       ├── agents.ts
-│       └── index.ts
+│       ├── index.ts
+│       └── jobs.ts
 ├── .github/workflows/
 │   └── publish.yml
 ├── .agents/skills/
@@ -267,6 +270,7 @@ Manual checks after a change:
 - `PI_AUTO_TITLE=0` starts a session without a generated title.
 - `/handoff <goal>` opens an editable prompt.
 - `subagent` with a single agent and a chain using `{previous}`. Check user and project lookup in a disposable fixture; check inherited, pinned, and profiled definitions separately.
+- Start a long background worker, chat and interrupt an unrelated response, then verify its outcome arrives once. Check shared concurrency and queueing, inline and print results, and session-switch cancellation. Enter Ask while work runs: verify the warning, blocked launches, paused queue and continuing worker; return to Work to resume.
 
 ## Releasing
 
