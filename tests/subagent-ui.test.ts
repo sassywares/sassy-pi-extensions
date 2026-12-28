@@ -50,6 +50,41 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
 });
 
 
+test("idle monitor leaves native spacing untouched and clears only installed widgets", async () => {
+  const handlers: Record<string, Function> = {};
+  const calls: any[] = [];
+  let factory: any;
+  const row: AgentRow = { id: "a", role: "worker", task: "task", activity: "", status: "completed", input: 0, output: 0, startedAt: Date.now(), lines: [] };
+  const ui = { getEditorComponent: () => factory, setEditorComponent: (f: any) => { factory = f; }, setWidget: (_key: string, value: any) => calls.push(value) };
+  const ctx = { mode: "tui", ui };
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand() {} } as any, () => [row], () => {});
+  handlers.session_start({}, ctx);
+  try {
+    expect(calls).toEqual([]);
+    await Bun.sleep(550);
+    expect(calls).toEqual([]);
+    row.status = "running";
+    await Bun.sleep(550);
+    expect(typeof calls.at(-1)).toBe("function");
+    row.status = "completed";
+    await Bun.sleep(550);
+    expect(calls.at(-1)).toBeUndefined();
+    const count = calls.length;
+    await Bun.sleep(550);
+    expect(calls.length).toBe(count);
+    handlers.session_shutdown({}, ctx);
+    expect(calls.length).toBe(count);
+    row.status = "running";
+    handlers.session_start({}, ctx);
+    expect(typeof calls.at(-1)).toBe("function");
+    handlers.session_shutdown({}, ctx);
+    expect(calls.at(-1)).toBeUndefined();
+    expect(calls.length).toBe(count + 2);
+  } finally {
+    handlers.session_shutdown({}, ctx);
+  }
+});
+
 test("fallback editor embeds Pi's working status while preserving custom editors", () => {
   const handlers: Record<string, Function> = {};
   let factory: any;

@@ -56,10 +56,12 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       return editor;
     };
     ctx.ui.setEditorComponent(factory);
+    let widgetPresent = false;
     const refresh = () => {
       frame++;
       const rows = list().filter(live);
       if (rows.length) {
+        widgetPresent = true;
         ctx.ui.setWidget("subagent-monitor", (tui) => ({
           render(width) {
             const configured = installedEditor?.getPaddingX?.() ?? 0;
@@ -70,7 +72,10 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
           },
           invalidate() {},
         }));
-      } else ctx.ui.setWidget("subagent-monitor", undefined);
+      } else if (widgetPresent) {
+        ctx.ui.setWidget("subagent-monitor", undefined);
+        widgetPresent = false;
+      }
       refreshView?.();
     };
     refresh();
@@ -78,7 +83,8 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     cleanup = () => {
       if (timer) clearInterval(timer);
       timer = undefined;
-      ctx.ui.setWidget("subagent-monitor", undefined);
+      if (widgetPresent) ctx.ui.setWidget("subagent-monitor", undefined);
+      widgetPresent = false;
       if (ctx.ui.getEditorComponent() === factory) ctx.ui.setEditorComponent(prior);
       refreshView = undefined;
     };
