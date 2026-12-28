@@ -11,6 +11,12 @@ const file = suffix => path.join(process.cwd(), name + suffix);
 function start(task) {
   name = task.split(" ")[0];
   running = true;
+  if (name === "pinkshift" || name === "ordinary") {
+    fs.writeFileSync(file(".launch"), JSON.stringify({ args: process.argv.slice(2), context: process.env.PINKSHIFT_DELEGATION_CONTEXT }));
+  }
+  if (name === "pinkshift") {
+    emit({ type: "message_start", message: { role: "assistant", provider: "fixture", model: "small", thinkingLevel: "off" } });
+  }
   if (name === "detached") {
     const { spawn } = require("node:child_process");
     const child = spawn(process.execPath, ["-e", `process.on('SIGTERM', () => {}); require('fs').writeFileSync(${JSON.stringify(path.join(process.cwd(), name + ".pid"))}, String(process.pid)); setInterval(() => {}, 1000)`], { detached: true, stdio: "ignore" });
@@ -76,5 +82,10 @@ if (!rpc) {
       emit({ id: command.id, type: "response", command: command.type, success: false, error: "Unknown command: " + command.type });
     }
   });
-  input.on("close", () => { clearInterval(timer); process.exit(0); });
+  input.on("close", () => {
+    clearInterval(timer);
+    if (name !== "pinkshift") process.exit(0);
+    fs.writeFileSync(file(".eof"), "");
+    setInterval(() => { if (fs.existsSync(file(".exit"))) process.exit(0); }, 10);
+  });
 }

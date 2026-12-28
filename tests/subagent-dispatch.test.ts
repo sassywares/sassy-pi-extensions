@@ -68,6 +68,62 @@ afterEach(async () => {
 });
 
 describe("controlled child dispatch", () => {
+  test("ordinary workers inherit model and thinking but not stale delegation context", async () => {
+    const original = process.env.PINKSHIFT_DELEGATION_CONTEXT;
+    try {
+      process.env.PINKSHIFT_DELEGATION_CONTEXT = "stale";
+      ctx.model = { provider: "fixture", id: "large", api: "physical" };
+      ctx.thinkingLevel = "high";
+      await run(single("ordinary"));
+      await until(() => started("ordinary"), "ordinary RPC child");
+      const launch = JSON.parse(fs.readFileSync(path.join(dir, "ordinary.launch"), "utf8"));
+      expect(launch.context).toBeUndefined();
+      expect(launch.args[launch.args.indexOf("--model") + 1]).toBe("fixture/large");
+      expect(launch.args[launch.args.indexOf("--thinking") + 1]).toBe("high");
+      expect(process.env.PINKSHIFT_DELEGATION_CONTEXT).toBe("stale");
+      release("ordinary");
+      await until(() => messages.length === 1, "ordinary result");
+    } finally {
+      if (original === undefined) delete process.env.PINKSHIFT_DELEGATION_CONTEXT;
+      else process.env.PINKSHIFT_DELEGATION_CONTEXT = original;
+    }
+  });
+
+  test("background Auto forwards only child routing context and holds the lease past RPC settlement", async () => {
+    const provider = "pinkshift-child-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    const context = JSON.stringify({ launch: { provider }, providers: ["fixture"], budgetHandle: "shared" });
+    const original = process.env.PINKSHIFT_DELEGATION_CONTEXT;
+    ctx.model = { provider: "pinkshift-general", id: "general", api: "pi-virtual" };
+    ctx.thinkingLevel = "high";
+    let releases = 0;
+    events.on("pinkshift:prepare-child", request => {
+      expect(request.model).toBe(ctx.model);
+      expect(request.cwd).toBe(dir);
+      expect(request.selection).toEqual({ kind: "auto" });
+      request.reply({ provider, context, extension: fixture, release: () => releases++ });
+    });
+    await run(single("pinkshift"));
+    try {
+      await until(() => started("pinkshift"), "delegated RPC child");
+      const launch = JSON.parse(fs.readFileSync(path.join(dir, "pinkshift.launch"), "utf8"));
+      expect(launch.context).toBe(context);
+      expect(launch.args).toContain(fixture);
+      expect(launch.args).toContain(`--${provider}`);
+      expect(launch.args[launch.args.indexOf("--provider") + 1]).toBe(provider);
+      expect(launch.args[launch.args.indexOf("--model") + 1]).toBe("auto");
+      expect(launch.args).not.toContain("--thinking");
+      expect(launch.args).not.toContain("pinkshift-general/general");
+      expect(process.env.PINKSHIFT_DELEGATION_CONTEXT).toBe(original);
+      release("pinkshift");
+      await until(() => fs.existsSync(path.join(dir, "pinkshift.eof")), "RPC stdin close");
+      expect(releases).toBe(0);
+    } finally { fs.writeFileSync(path.join(dir, "pinkshift.exit"), ""); }
+    await until(() => messages.length === 1, "background result");
+    expect(releases).toBe(1);
+    const telemetry = JSON.parse(fs.readFileSync(path.join(dir, "telemetry.jsonl"), "utf8"));
+    expect(telemetry.model).toBe("fixture/small");
+    expect(telemetry.thinkingLevel).toBe("off");
+  });
   test("steering targets the exact running RPC worker and refuses Ask, queued and finished workers", async () => {
     const ack = await run({ tasks: ["barrier-a", "barrier-b", "barrier-c", "barrier-d"].map(single) });
     const ids = [...ack.content[0].text.matchAll(/fixture=([^\s]+) \((?:running|queued)\)/g)].map((m: RegExpMatchArray) => m[1]);

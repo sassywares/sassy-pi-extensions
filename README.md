@@ -123,7 +123,9 @@ Agent definitions are Markdown files under Pi's user agent directory (normally `
 
 When a requested role resolves to a project definition, the tool asks for confirmation only if project confirmation is enabled (the default), the session has a UI, and the project is not trusted. This prompt is not a guarantee of child-process trust or of resolving the intended role; check both separately.
 
-An agent with a `model` pin uses that pin; an unpinned agent with no `profiles:` list inherits the dispatcher's current model and thinking level. The bundled Sassy roles do not declare profiles. An agent you already use may declare `profiles:` instead of a pin. Each profile is a named choice of model and optional thinking level.
+An agent with a `model` pin uses that pin; an unpinned agent with no `profiles:` list normally inherits the dispatcher's current model and thinking level. The bundled Sassy roles do not declare profiles. An agent you already use may declare `profiles:` instead of a pin. Each profile is a named choice of model and optional thinking level.
+
+**Optional Pinkshift routing.** With a compatible Pinkshift Auto selection, unpinned workers choose their own physical model and thinking level inside the parent’s permitted provider scope. They share its classifier budget, even in background jobs. Exact physical pins and resolved profiles are checked before launch and in the child. An excluded, unavailable, incompatible or oversized target fails instead of switching models. A pin without a thinking level uses Pi’s physical model override, then the child default. If a worker has not exited after 15 seconds of shutdown, the host reports a possible orphan PID and keeps its budget lease until exit. Look for the answering provider/model in each worker’s result or monitor row. Without Pinkshift, or with a manually selected physical parent, normal inheritance is unchanged.
 
 For agents that declare profiles, selection takes the first of:
 
@@ -190,6 +192,7 @@ Allowance acquisition runs only while the live TUI footer is active. Credentials
 | `PI_SUBAGENT_CONCURRENCY` | `3` | Maximum concurrent subagent processes shared across the session; excess tasks queue. |
 | `PI_SUBAGENT_IDLE_TIMEOUT_MS` | `120000` | Kill a subagent after this many milliseconds with no stdout/stderr events while no tool is executing (a running tool pauses it). Set to `0` to disable. |
 | `PI_SUBAGENT_TOOL_TIMEOUT_MS` | `1800000` | Kill a subagent when a tool phase (one or more tools in flight) runs this many milliseconds without finishing. Output during the tool does not reset it. Set to `0` to disable only this ceiling. |
+| `PINKSHIFT_DELEGATION_CONTEXT` | unset | Internal child-only routing scope, launch data and shared budget handle from Pinkshift. Do not configure manually. Delegated launches omit inherited `PI_MODEL` and `PI_REASONING_LEVEL`. Ordinary launches remove stale `PINKSHIFT_DELEGATION_CONTEXT`. |
 | `PI_SUBAGENT_TELEMETRY` | `~/.pi/agent/subagent-runs.jsonl` | Telemetry JSONL path, or `0`/`off` to disable. |
 
 For existing profiled definitions, see [Subagent](#subagent) for the precedence. The setting cannot pin or change the bundled unprofiled roles.
@@ -202,13 +205,14 @@ Extensions run inside the pi process with the same OS permissions as pi. Review 
 - `auto-title` sends a short transcript of the opening turns to the model already selected for the session. Provider terms and data handling apply.
 - `/handoff` sends the conversation and your goal to the current model to generate the continuation prompt.
 - `subagent` starts additional Pi processes, not an OS sandbox. An explicit `tools:` list is passed to the child; without one, the child gets Pi's default tools, not the caller's selected tool list. The bundled roles rely on instructions unless the running harness applies separate restrictions.
+- A participating Pinkshift router supplies its own absolute extension path via the trusted Pi event bus. The host explicitly loads that file in the worker, even for a temporary parent `-e` load. It does not forward arbitrary parent extensions. Only load trusted extensions and run trusted agents; the child environment and temporary budget pool are not a sandbox.
 - `modes` ask mode denies main-chat local filesystem writes through the OS sandbox described above. Previously started subagents remain unrestricted and can still write; queued launches are paused. It does not restrict network access, so a sandboxed command can still change remote state if it can authenticate. Work mode has no restrictions.
 - Usage requests use the active provider credential only against its fixed official endpoint, reject redirects, and keep credentials and cached data in memory only. Codex GET is skipped when an HTTP(S) or ALL proxy environment variable is set. Usage failures never block the session.
 - No credentials are stored by this package. `EXA_API_KEY` is read from the environment at call time.
 
 ## Provenance
 
-`handoff` and `subagent` are derived from pi's MIT-licensed examples and documentation, modified for this workflow. See [NOTICE](NOTICE).
+`handoff` and `subagent` are derived from pi's MIT-licensed examples and documentation, modified for this workflow. Changes to `subagent` include optional Pinkshift child routing, scoped pins and shared budget leases. See [NOTICE](NOTICE).
 
 ## Repository layout
 
@@ -232,7 +236,8 @@ sassy-pi-extensions/
 │       ├── history.ts
 │       ├── agents.ts
 │       ├── index.ts
-│       └── jobs.ts
+│       ├── jobs.ts
+│       └── pinkshift.ts
 ├── .github/workflows/
 │   └── publish.yml
 ├── .agents/skills/
@@ -308,6 +313,8 @@ The workflow skips publishing if the tag's version is already on npm. A new trus
 ## Model profiles
 
 Profiles are optional and declared by an agent, not supplied by the extension or the Sassy Skills bundle. The `deepseek` default is a **profile name**. It affects model selection only when the definition offers profiles; it does not select a provider for unpinned bundled roles. A missing named profile is an error, not a fallback. A native `model` pin and a `profiles:` list are mutually exclusive. There is no current supported provider-specific release or branch. The historical npm `anthropic` dist-tag remains published but is not a supported or current install path.
+
+Under Pinkshift, use an exact `provider/model-id` in a pin or selected profile and an optional separate `thinking` field. A bare model pattern is not a scoped pin. Unpinned definitions are routed independently; no profile needs to be added or removed by the extension.
 
 Prereleases still get their own channel: the workflow derives the npm dist-tag from the version, so `0.4.0-beta.1` publishes under `beta` and never becomes `latest`.
 

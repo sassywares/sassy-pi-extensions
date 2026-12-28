@@ -42,7 +42,8 @@ sassy-pi-extensions/
 │       ├── history.ts
 │       ├── agents.ts
 │       ├── index.ts
-│       └── jobs.ts
+│       ├── jobs.ts
+│       └── pinkshift.ts
 ├── .github/workflows/
 │   └── publish.yml
 ├── .agents/skills/
@@ -125,6 +126,8 @@ Rules:
 
 ## Usage and Pinkshift
 
+`extensions/subagent/pinkshift.ts` uses a separate synchronous `pinkshift:prepare-child` request at spawn. Preserve ordinary model and thinking inheritance when the selected model has no participating router, but strip stale `PINKSHIFT_DELEGATION_CONTEXT` from the child environment. Use only the router’s own entry file, required startup flag and child context. Never infer a pin from an inherited profile label. Hold the lease until spawn fails or the process exits, not until a background acknowledgement, RPC settlement or shutdown timeout. Bound the shutdown wait and report possible orphan PIDs. Keep the physical answer visible in worker results and monitor rows.
+
 Keep `pinkshift:selection` optional and display-only. Validate scope and match the active virtual provider and model ID before replacing the model label. Never use event data for credentials, allowance acquisition or context accounting. Clear the override on `null`, model or thinking changes, tree navigation and footer teardown. Cover both scopes and the standard fallback in `tests/usage.test.ts`.
 
 ## Editing or removing
@@ -151,7 +154,7 @@ thinking: low
 ```
 
 ```yaml
-# neither: inherit the dispatcher's model and thinking
+# neither: inherit model and thinking, except under Pinkshift Auto
 ```
 
 Rules enforced there:

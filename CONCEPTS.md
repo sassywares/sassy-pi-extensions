@@ -70,7 +70,11 @@ Where the `subagent` tool looks for agents: `user` (the default), `project`, or 
 
 ## Profile
 
-A named model choice an agent can declare in frontmatter instead of a pin. For a profiled agent, the dispatch selects a profile that supplies the model and optional thinking level. The extension never falls back when that named profile is missing. Unpinned agents without profiles inherit the dispatcher's current model and thinking level.
+A named model choice an agent can declare in frontmatter instead of a pin. For a profiled agent, the dispatch selects a profile that supplies the model and optional thinking level. The extension never falls back when that named profile is missing. Unpinned agents without profiles normally inherit the dispatcher's current model and thinking level.
+
+## Pinkshift child routing
+
+With an active Pinkshift Auto parent, an unpinned worker inherits provider limits and the shared classifier budget instead of a model or thinking level. The child routes independently. A pin or selected profile still fixes an exact permitted physical model. The temporary virtual launch ID is not the model that answered.
 
 ## Roster
 

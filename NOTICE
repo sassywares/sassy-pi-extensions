@@ -5,8 +5,9 @@ and documentation of [pi](https://github.com/earendil-works/pi), Copyright (c)
 Mario Zechner and contributors, licensed under the MIT License.
 
 They have been modified for the Sassywares workflow, including profile-based
-model selection, session-owned background dispatch, shared scheduling, and a worker monitor. See `LICENSE` for the
-license covering this repository.
+model selection, session-owned background dispatch, shared scheduling, a worker
+monitor, and optional Pinkshift child routing with scoped pins and shared budget
+leases. See `LICENSE` for the license covering this repository.
 
 The bundled Sassy agent roles are maintained in
 [`sassy-skills`](https://github.com/sassywares/sassy-skills).

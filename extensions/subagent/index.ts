@@ -15,6 +15,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { JobScheduler } from "./jobs.ts";
+import { PinkshiftChildren } from "./pinkshift.ts";
 import { AgentHistory, isLiveAgent, transcriptStream, type AgentRow } from "./history.ts";
 import { installAgentUI } from "./agent-ui.js";
 import * as fs from "node:fs";
@@ -403,6 +404,8 @@ function validateAgent(agents: AgentConfig[], agentName: string, task: string, d
 
 async function runSingleAgent(
 	scheduler: JobScheduler,
+	pinkshift: PinkshiftChildren,
+	parentModel: ExtensionContext["model"],
 	defaultCwd: string,
 	dispatchDefaults: DispatchDefaults,
 	agents: AgentConfig[],
@@ -423,12 +426,15 @@ async function runSingleAgent(
 	const selection = dispatchDefaults.profile ?? { name: DEFAULT_PROFILE, source: "default" as const };
 	const resolved = resolveAgentModel(agent, selection, dispatchDefaults);
 
-	const args: string[] = rpc ? ["--mode", "rpc", "--no-session"] : ["--mode", "json", "-p", "--no-session"];
+	const modeArgs = rpc ? ["--mode", "rpc", "--no-session"] : ["--mode", "json", "-p", "--no-session"];
+	const args: string[] = [];
 	const model = resolved.model;
-	if (model) args.push("--model", model);
-	if (resolved.thinking) args.push("--thinking", resolved.thinking);
+	const inheritedArgs: string[] = [];
+	if (model) inheritedArgs.push("--model", model);
+	if (resolved.thinking) inheritedArgs.push("--thinking", resolved.thinking);
 	if (agent.tools && agent.tools.length > 0) args.push("--tools", agent.tools.join(","));
-	const thinkingLevel = resolved.thinking as ThinkingLevel | undefined;
+	let thinkingLevel = resolved.thinking as ThinkingLevel | undefined;
+	let delegated = false;
 
 	let tmpPromptDir: string | null = null;
 	let tmpPromptPath: string | null = null;
@@ -479,12 +485,22 @@ async function runSingleAgent(
 
 		const exitCode = await scheduler.whenResumed(signal!, () => new Promise<number>((resolve) => {
 			if (row) row.startedAt = Date.now();
-			const invocation = getPiInvocation(args);
-			const proc = spawn(invocation.command, invocation.args, {
-				cwd: cwd ?? defaultCwd,
-				shell: false,
-				stdio: [rpc ? "pipe" : "ignore", "pipe", "pipe"],
-				detached: process.platform !== "win32",
+			const childCwd = cwd ?? defaultCwd;
+			const proc = pinkshift.spawn(parentModel, childCwd, agent, resolved, launch => {
+				delegated = launch.kind !== "ordinary";
+				if (launch.kind === "auto") {
+					thinkingLevel = undefined;
+					currentResult.profile = undefined;
+					currentResult.model = row.model = "Pinkshift";
+				}
+				const invocation = getPiInvocation([...modeArgs, ...(launch.args ?? inheritedArgs), ...args]);
+				return spawn(invocation.command, invocation.args, {
+					cwd: childCwd,
+					env: launch.env,
+					shell: false,
+					stdio: [rpc ? "pipe" : "ignore", "pipe", "pipe"],
+					detached: process.platform !== "win32",
+				});
 			});
 			let buffer = "";
 			let killRequested = false;
@@ -618,8 +634,10 @@ async function runSingleAgent(
 				}
 				recordTranscript(event);
 				if ((event.type === "message_start" || event.type === "message_update" || event.type === "message_end") && event.message?.role === "assistant" && typeof event.message.model === "string" && event.message.model) {
-					row.model = event.message.model;
-					if (currentResult.model !== event.message.model) { currentResult.model = event.message.model; emitUpdate(); }
+					const actual = delegated && event.message.provider ? `${event.message.provider}/${event.message.model}` : event.message.model;
+					if (delegated && event.message.thinkingLevel) thinkingLevel = event.message.thinkingLevel;
+					row.model = actual;
+					if (currentResult.model !== actual) { currentResult.model = actual; emitUpdate(); }
 				}
 				if (event.type === "message_start" && event.message?.role === "user") row.userMessages = (row.userMessages ?? 0) + 1;
 				if (event.type === "tool_execution_start") {
@@ -726,6 +744,10 @@ async function runSingleAgent(
 		}));
 
 		currentResult.exitCode = exitCode;
+		if (delegated && !rpc && !exitCode && !currentResult.stopReason && !currentResult.messages.some(message => message.role === "assistant")) {
+			currentResult.exitCode = 1;
+			currentResult.errorMessage = currentResult.stderr || "Pinkshift worker exited without an assistant response.";
+		}
 		if (watchdogKilled) row.status = "timeout";
 		if (wasAborted) throw new Error("Subagent was aborted");
 		return currentResult;
@@ -821,6 +843,7 @@ const SubagentParams = Type.Object({
 
 export default function (pi: ExtensionAPI) {
 	let scheduler = new JobScheduler(MAX_CONCURRENCY);
+	const pinkshift = new PinkshiftChildren(pi.events);
 	let history = new AgentHistory();
 	const steering = new Map<string, (message: string) => Promise<string>>();
 	let mode: "ask" | "work" = "work";
@@ -878,7 +901,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("session_before_switch", warn);
 	pi.on("session_before_fork", warn);
-	pi.on("session_shutdown", () => { foreground.clear(); foregroundCalls.clear(); callInvalidators.clear(); steering.clear(); scheduler.shutdown(); outbox = []; activity(); });
+	pi.on("session_shutdown", () => { foreground.clear(); foregroundCalls.clear(); callInvalidators.clear(); steering.clear(); scheduler.shutdown(); outbox = []; activity(); return pinkshift.drain(); });
 	pi.on("session_start", () => {
 		history = new AgentHistory();
 		if (scheduler.isClosed) scheduler = new JobScheduler(MAX_CONCURRENCY);
@@ -909,8 +932,9 @@ export default function (pi: ExtensionAPI) {
 			}
 			const agentScope: AgentScope = params.agentScope ?? "user";
 			const selection = resolveProfileSelection(params.profile, pi.getSettings());
+			const parentModel = ctx.model;
 			const dispatchDefaults: DispatchDefaults = {
-				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+				model: parentModel ? `${parentModel.provider}/${parentModel.id}` : undefined,
 				thinkingLevel: ctx.thinkingLevel,
 				profile: selection,
 			};
@@ -1010,7 +1034,7 @@ export default function (pi: ExtensionAPI) {
 					row.status = "running";
 					row.activity = "Thinking";
 					if (scheduler === owner) activity();
-					return runSingleAgent(owner, ctx.cwd, defaults, agents, agent, task, cwd, step, sessionSignal, onChildUpdate, details, row, ctx.mode === "tui", (_workerId, send) => { if (send && scheduler === owner && !owner.isClosed) steering.set(row.id, send); else steering.delete(row.id); });
+					return runSingleAgent(owner, pinkshift, parentModel, ctx.cwd, defaults, agents, agent, task, cwd, step, sessionSignal, onChildUpdate, details, row, ctx.mode === "tui", (_workerId, send) => { if (send && scheduler === owner && !owner.isClosed) steering.set(row.id, send); else steering.delete(row.id); });
 				}, childSignal);
 				if (scheduler === owner) activity();
 				try {
