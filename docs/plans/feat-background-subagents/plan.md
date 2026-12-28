@@ -35,6 +35,7 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 - D18 (R15): Use a bullet with one space on each side between the widget heading and the running count: `Sub-agents • 1 running`.
 - D19 (R16): Option A supersedes D14’s rotating arc: show a solid `●` with a gentle theme-accent brightness pulse for running workers in the widget and inspection. Keep queued `○` still, animate only while visible, and leave Pi’s own indicator unchanged.
 - D20 (R16, final choice): Supersedes D19’s pulse before implementation. Use static theme-accent `●` for running and dim hollow `○` for queued or held workers. No animation or pulsing in the sub-agent widget or inspection. Pi’s own working indicator is unchanged.
+- D21 (R17): Supersedes D17’s metadata-only foreground notice. Reuse the standard subagent tool block, preserving the normal title, task preview, output and expansion behavior. Only while a dispatch is foregrounded, align `[Ctrl+B] Send to background` at the right of its title, wrapping the action below the title if necessary. Remove the action on handoff or completion; no separate notification. Keep D10’s actual shortcut unchanged.
 - D10: Use Ctrl+Shift+B for foreground handoff; never intercept plain Ctrl+B. The user's tmux prefix is Ctrl+B. Only a distinct modified key event is eligible, not a guessed Shift from a legacy control byte (user-directed; Pi 1.11 `docs/tmux.md:13–22`).
 
 - D11: From an empty editor ↓ selects the live list, ↑/↓ navigates, Enter opens the selected conversation, and Esc returns to main. `/agents` exposes running and finished workers. Preserve drafts and scroll positions, including when a worker finishes while being viewed. Viewing a worker does not re-block the main agent. Ctrl+Shift+B is handoff only, not a view toggle (user-approved navigation).
@@ -175,3 +176,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R14](revisions/R14-foreground-notice.md) | 2026-12-28 | amend | P3 | Compact foreground notification with right-aligned action | applied |
 | [R15](revisions/R15-header-bullet.md) | 2026-12-28 | amend | P2 | Separate the sub-agent count with a bullet | applied |
 | [R16](revisions/R16-loading-symbol.md) | 2026-12-28 | amend | P2 | Use static filled and hollow status dots | applied |
+| [R17](revisions/R17-inline-handoff.md) | 2026-12-28 | amend | P3 | Show handoff in the standard subagent tool row | open |

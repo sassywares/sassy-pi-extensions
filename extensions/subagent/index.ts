@@ -461,7 +461,7 @@ async function runSingleAgent(
 		if (onUpdate) {
 			onUpdate({
 				content: [{ type: "text", text: getFinalOutput(currentResult.messages) || "(running...)" }],
-				details: makeDetails([currentResult]),
+				details: makeDetails([{ ...currentResult, exitCode: -1 }]),
 			});
 		}
 	};
@@ -839,7 +839,7 @@ export default function (pi: ExtensionAPI) {
 	installAgentUI(pi, () => history.list(), (id) => history.cancel(id), steerWorker);
 	let outbox: string[] = [];
 	const foreground = new Map<string, () => boolean>();
-	const foregroundLabels = new Map<string, string>();
+	const foregroundCalls = new Set<string>();
 	const callInvalidators = new Map<string, () => void>();
 	const refreshCall = (id: string) => callInvalidators.get(id)?.();
 	const handoff = (ctx: Pick<ExtensionContext, "ui">, target = "") => {
@@ -878,7 +878,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("session_before_switch", warn);
 	pi.on("session_before_fork", warn);
-	pi.on("session_shutdown", () => { foreground.clear(); foregroundLabels.clear(); callInvalidators.clear(); steering.clear(); scheduler.shutdown(); outbox = []; activity(); });
+	pi.on("session_shutdown", () => { foreground.clear(); foregroundCalls.clear(); callInvalidators.clear(); steering.clear(); scheduler.shutdown(); outbox = []; activity(); });
 	pi.on("session_start", () => {
 		history = new AgentHistory();
 		if (scheduler.isClosed) scheduler = new JobScheduler(MAX_CONCURRENCY);
@@ -990,12 +990,6 @@ export default function (pi: ExtensionAPI) {
 			let detached = background;
 			const update: OnUpdateCallback | undefined = background ? undefined : (partial) => {
 				if (detached || scheduler !== owner || owner.isClosed) return;
-				const actual = !hasChain && !hasTasks && partial.details?.results[0]?.model;
-				if (actual && foregroundLabels.has(toolCallId)) {
-					const model = actual.includes("/") ? actual.slice(actual.indexOf("/") + 1) : actual;
-					const label = [params.agent, model.toLowerCase()].filter(Boolean).join(" · ");
-					if (foregroundLabels.get(toolCallId) !== label) { foregroundLabels.set(toolCallId, label); refreshCall(toolCallId); }
-				}
 				onUpdate?.(partial);
 			};
 			const dispatchController = new AbortController();
@@ -1216,22 +1210,19 @@ export default function (pi: ExtensionAPI) {
 				detached = true;
 				signal?.removeEventListener("abort", abortFromCaller);
 				deliver();
-				foregroundLabels.delete(toolCallId);
+				foregroundCalls.delete(toolCallId);
 				refreshCall(toolCallId);
 				resolveHandoff(acknowledgement());
 				return true;
 			};
 			foreground.set(id, transfer);
-			const config = agents.find(a => a.name === params.agent);
-			const selected = config && resolveAgentModel(config, dispatchDefaults.profile ?? { name: DEFAULT_PROFILE, source: "default" as const }, dispatchDefaults).model;
-			const model = selected?.includes("/") ? selected.slice(selected.indexOf("/") + 1) : selected;
-			foregroundLabels.set(toolCallId, hasChain ? "chain" : hasTasks ? "parallel" : [params.agent, model?.toLowerCase()].filter(Boolean).join(" · "));
+			foregroundCalls.add(toolCallId);
 			refreshCall(toolCallId);
 			try {
 				return await Promise.race([running.then((result) => { settled = true; return result; }), handoffPromise]);
 			} finally {
 				foreground.delete(id);
-				foregroundLabels.delete(toolCallId);
+				foregroundCalls.delete(toolCallId);
 				refreshCall(toolCallId);
 				callInvalidators.delete(toolCallId);
 				signal?.removeEventListener("abort", abortFromCaller);
@@ -1240,22 +1231,24 @@ export default function (pi: ExtensionAPI) {
 
 		renderCall(args, theme, context) {
 			callInvalidators.set(context.toolCallId, context.invalidate);
-			const label = foregroundLabels.get(context.toolCallId);
-			if (label !== undefined) {
-				const clean = label.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ");
+			const renderText = (text: string) => {
+				if (!foregroundCalls.has(context.toolCallId)) return new Text(text, 0, 0);
+				const split = text.indexOf("\n");
+				const title = split < 0 ? text : text.slice(0, split);
+				const preview = new Text(split < 0 ? "" : text.slice(split + 1), 0, 0);
 				return {
-					invalidate() {},
+					invalidate() { preview.invalidate(); },
 					render(width: number) {
 						width = Math.max(1, Math.floor(width));
-						const left = theme.fg("toolTitle", `Foreground sub-agent · ${clean}`);
 						const right = theme.fg("accent", theme.bold("[Ctrl+B]")) + theme.fg("muted", " Send to background");
-						const lw = visibleWidth(left), rw = visibleWidth(right);
-						if (lw + 1 + rw <= width) return [left + " ".repeat(width - lw - rw) + right];
-						const clipped = truncateToWidth(right, width, "");
-						return [truncateToWidth(left, width, ""), " ".repeat(Math.max(0, width - visibleWidth(clipped))) + clipped];
+						const lw = visibleWidth(title), rw = visibleWidth(right);
+						const heading = lw + 1 + rw <= width
+							? [title + " ".repeat(width - lw - rw) + right]
+							: [...new Text(title, 0, 0).render(width), " ".repeat(Math.max(0, width - Math.min(rw, width))) + truncateToWidth(right, width, "")];
+						return [...heading, ...preview.render(width)];
 					},
 				};
-			}
+			};
 			const scope: AgentScope = args.agentScope ?? "user";
 			if (args.chain && args.chain.length > 0) {
 				let text =
@@ -1275,7 +1268,7 @@ export default function (pi: ExtensionAPI) {
 						theme.fg("dim", ` ${preview}`);
 				}
 				if (args.chain.length > 3) text += `\n  ${theme.fg("muted", `... +${args.chain.length - 3} more`)}`;
-				return new Text(text, 0, 0);
+				return renderText(text);
 			}
 			if (args.tasks && args.tasks.length > 0) {
 				let text =
@@ -1287,7 +1280,7 @@ export default function (pi: ExtensionAPI) {
 					text += `\n  ${theme.fg("accent", t.agent)}${theme.fg("dim", ` ${preview}`)}`;
 				}
 				if (args.tasks.length > 3) text += `\n  ${theme.fg("muted", `... +${args.tasks.length - 3} more`)}`;
-				return new Text(text, 0, 0);
+				return renderText(text);
 			}
 			const agentName = args.agent || "...";
 			const preview = args.task ? (args.task.length > 60 ? `${args.task.slice(0, 60)}...` : args.task) : "...";
@@ -1296,12 +1289,11 @@ export default function (pi: ExtensionAPI) {
 				theme.fg("accent", agentName) +
 				theme.fg("muted", ` [${scope}]`);
 			text += `\n  ${theme.fg("dim", preview)}`;
-			return new Text(text, 0, 0);
+			return renderText(text);
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
-			if (foregroundLabels.has(_context.toolCallId)) return new Text("", 0, 0);
-			callInvalidators.delete(_context.toolCallId);
+			if (!foregroundCalls.has(_context.toolCallId)) callInvalidators.delete(_context.toolCallId);
 			const details = result.details as SubagentDetails | undefined;
 			if (!details || details.results.length === 0) {
 				const text = result.content[0];
@@ -1328,8 +1320,8 @@ export default function (pi: ExtensionAPI) {
 
 			if (details.mode === "single" && details.results.length === 1) {
 				const r = details.results[0];
-				const isError = isFailedResult(r);
-				const icon = isError ? theme.fg("error", "✗") : theme.fg("success", "✓");
+				const isError = r.exitCode !== -1 && isFailedResult(r);
+				const icon = r.exitCode === -1 ? theme.fg("warning", "⏳") : isError ? theme.fg("error", "✗") : theme.fg("success", "✓");
 				const displayItems = getDisplayItems(r.messages);
 				const finalOutput = getFinalOutput(r.messages);
 
@@ -1399,7 +1391,8 @@ export default function (pi: ExtensionAPI) {
 
 			if (details.mode === "chain") {
 				const successCount = details.results.filter((r) => r.exitCode === 0).length;
-				const icon = successCount === details.results.length ? theme.fg("success", "✓") : theme.fg("error", "✗");
+				const running = details.results.some((r) => r.exitCode === -1);
+				const icon = running ? theme.fg("warning", "⏳") : successCount === details.results.length ? theme.fg("success", "✓") : theme.fg("error", "✗");
 
 				if (expanded) {
 					const container = new Container();
@@ -1415,7 +1408,7 @@ export default function (pi: ExtensionAPI) {
 					);
 
 					for (const r of details.results) {
-						const rIcon = r.exitCode === 0 ? theme.fg("success", "✓") : theme.fg("error", "✗");
+						const rIcon = r.exitCode === -1 ? theme.fg("warning", "⏳") : r.exitCode === 0 ? theme.fg("success", "✓") : theme.fg("error", "✗");
 						const displayItems = getDisplayItems(r.messages);
 						const finalOutput = getFinalOutput(r.messages);
 
@@ -1467,7 +1460,7 @@ export default function (pi: ExtensionAPI) {
 					theme.fg("toolTitle", theme.bold("chain ")) +
 					theme.fg("accent", `${successCount}/${details.results.length} steps`);
 				for (const r of details.results) {
-					const rIcon = r.exitCode === 0 ? theme.fg("success", "✓") : theme.fg("error", "✗");
+					const rIcon = r.exitCode === -1 ? theme.fg("warning", "⏳") : r.exitCode === 0 ? theme.fg("success", "✓") : theme.fg("error", "✗");
 					const displayItems = getDisplayItems(r.messages);
 					text += `\n\n${theme.fg("muted", `─── Step ${r.step}: `)}${theme.fg("accent", r.agent)} ${rIcon}`;
 					if (displayItems.length === 0) text += `\n${theme.fg("muted", "(no output)")}`;

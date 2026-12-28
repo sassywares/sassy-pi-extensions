@@ -262,14 +262,19 @@ describe("controlled child dispatch", () => {
     compose();
     const result = tool.execute("render-call", args, new AbortController().signal, (update: any) => { partial = update; compose(); }, ctx);
     await until(() => started("reported-model"), "render child");
-    await until(() => composed.includes("child-model-suffix"), "actual child model");
-    expect(composed).not.toContain("reported-model");
+    await until(() => partial !== undefined, "partial output");
+    expect(composed).toContain("reported-model");
+    for (const expanded of [false, true]) {
+      const output = tool.renderResult(partial, { expanded }, theme, renderContext).render(90).join(" ");
+      expect(output).toContain("⏳");
+      expect(output).not.toContain("✓");
+    }
     const view = tool.renderCall(args, theme, renderContext);
     const wide = view.render(90);
-    expect(wide).toHaveLength(1);
-    expect(wide[0]).toContain("Foreground sub-agent · fixture · child-model-suffix");
+    expect(wide[0]).toContain("subagent fixture [project]");
+    expect(wide.join(" ")).toContain("reported-model");
     expect(wide[0].endsWith("[Ctrl+B] Send to background")).toBe(true);
-    expect(view.render(35)).toHaveLength(2);
+    expect(view.render(35).length).toBeGreaterThanOrEqual(3);
     expect(view.render(35)[1].endsWith("[Ctrl+B] Send to background")).toBe(true);
     expect(view.render(1).every((line: string) => visibleWidth(line) <= 1)).toBe(true);
     expect(styles).toContain("accent");
@@ -280,6 +285,42 @@ describe("controlled child dispatch", () => {
     expect(tool.renderResult(acknowledgement, { expanded: true }, theme, renderContext).render(90).join(" ")).toContain("started");
     release("reported-model");
     await until(() => messages.length === 1, "render outcome");
+  });
+
+  test.each(["chain", "parallel"]) ("%s foreground rendering retires on ordinary completion and replay", async (mode) => {
+    const names = ["reported-model", `${mode}-b`];
+    const args = { [mode === "chain" ? "chain" : "tasks"]: names.map(single), background: false, agentScope: "project" };
+    const theme = { fg: (_style: string, text: string) => text, bold: (text: string) => text };
+    let invalidations = 0, partial: any;
+    const context = { toolCallId: `render-${mode}`, invalidate: () => { invalidations++; } };
+    const call = () => tool.renderCall(args, theme, context).render(100).join(" ");
+    expect(call()).not.toContain("[Ctrl+B]");
+    const result = tool.execute(context.toolCallId, args, new AbortController().signal, (update: any) => { partial = update; }, ctx);
+    await until(() => started(names[0]) && partial, `${mode} starts`);
+    expect(call()).toContain("[Ctrl+B] Send to background");
+    expect(call()).toContain(`${mode} (2 ${mode === "chain" ? "steps" : "tasks"})`);
+    for (const expanded of [false, true]) {
+      const output = tool.renderResult(partial, { expanded }, theme, context).render(100).join(" ");
+      expect(output).toContain("⏳");
+      expect(output).not.toContain("✓");
+    }
+    release(names[0]);
+    await until(() => started(names[1]), `${mode} second child`);
+    if (mode === "parallel") {
+      await until(() => partial.details.results.some((r: any) => r.exitCode === 0) && partial.details.results.some((r: any) => r.exitCode === -1), `${mode} mixed partial`);
+      expect(tool.renderResult(partial, { expanded: false }, theme, context).render(100).join(" ")).toContain("⏳");
+    }
+    release(names[1]);
+    const completed = await result;
+    expect(invalidations).toBeGreaterThanOrEqual(2);
+    expect(call()).not.toContain("[Ctrl+B]");
+    for (const expanded of [false, true]) {
+      const output = tool.renderResult(completed, { expanded }, theme, context).render(100).join(" ");
+      expect(output).toContain("✓");
+      expect(output).not.toContain("⏳");
+    }
+    expect(call()).not.toContain("[Ctrl+B]");
+    expect(messages).toHaveLength(0);
   });
 
   test("completion and transfer boundary delivers exactly one outcome", async () => {
