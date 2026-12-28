@@ -3,12 +3,12 @@ artifact: revision
 r: 12
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: db35dec1cfe0dcb09ca68591a1ab69ea1a2b857b
 ---
 
 # R12 — Separate the header, task and controls
@@ -53,3 +53,7 @@ commit: null
 
 - **R12.1 — gap · P2.** D13 asks for spacing and subtle dividers. Currently the header and task run together and the controls touch Pi’s path line. Separate header from body and visually group the contextual footer with the inspection, distinct from the session footer.
   - Superseded: none — implements the approved D13 spacing.
+
+## Recorded
+
+R12.1 fixed the D13 spacing gap: inspection separates its header from the task and its controls from Pi’s session line. No plan text was superseded. The 12 UI tests passed.

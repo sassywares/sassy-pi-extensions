@@ -165,4 +165,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R09](revisions/R09-activity-indicators.md) | 2026-12-28 | amend | P2 | Replace slow loading indicators | applied |
 | [R10](revisions/R10-execution-clock.md) | 2026-12-28 | amend | P2 | Exclude queue time from runtime | applied |
 | [R11](revisions/R11-worker-model.md) | 2026-12-28 | amend | P2 | Show the lowercase model ID at right | applied |
-| [R12](revisions/R12-inspection-spacing.md) | 2026-12-28 | gap | P2 | Separate the header, task and controls | open |
+| [R12](revisions/R12-inspection-spacing.md) | 2026-12-28 | gap | P2 | Separate the header, task and controls | applied |
