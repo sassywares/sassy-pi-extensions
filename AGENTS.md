@@ -164,8 +164,8 @@ There is no test runner. Verify manually:
 - `/handoff <goal>` opens an editable prompt in a new session for manual submission; mode-like text is part of the goal, not a command option.
 - `subagent` runs a single task and a chain using `{previous}` against disposable definitions; a project-scope dispatch selects the intended project definition without changing any user definition.
 - A fixture dispatch with a known profile uses its declared model; the same dispatch with a missing profile fails with the available names. Check environment and merged-settings precedence only in disposable configuration.
-- `/modes` reports `sandbox-exec` or `bwrap`, and the footer badge matches.
-- The usage footer shows context and a right-aligned mode in three monochrome theme-dim main rows, while preserving other extension statuses. Compare Codex and Anthropic reported windows and DeepSeek balance with their sources; test account switches, expiry, narrow widths and silent failures. Confirm idle countdowns do not issue network requests.
+- `/modes` reports `sandbox-exec` or `bwrap`, and the footer's right-aligned mode matches.
+- The usage extension owns three responsive monochrome theme-dim main rows: home-abbreviated location, statistics and provider/model, then context and right-aligned mode, while preserving other extension statuses. Check full-model context percentage, the single-space valid compaction threshold marker and absence of a raw token pair. Compare Codex and Anthropic reported windows and DeepSeek balance with their sources; test account switches, expiry, narrow widths and silent failures. Confirm idle countdowns do not issue network requests.
 - In ask mode, `touch x` fails with `Operation not permitted`, while `git log` and `rg` still work.
 - In ask mode, `edit` and `write` are absent from the tool list and are blocked if called anyway.
 - `alt+m` returns to work mode with the original toolset and no `[ASK MODE ACTIVE]` context left.
