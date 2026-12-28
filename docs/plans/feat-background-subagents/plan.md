@@ -95,7 +95,7 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 - Support ↓ from the empty main editor, ↑/↓ selection, Enter into the live worker conversation, and Esc back to main. Label the active conversation and return key, preserve drafts and scroll positions, and never move focus on completion. Hide the idle widget; let `/agents` reopen completed results in this session. Keep the list legible at narrow widths.
 - Test targeted cancellation with concurrent workers and document the controls.
 
-**Done when:** The user can distinguish two workers with the same role, cancel one and receive the other's actual output. The widget follows Pi’s configured horizontal padding (R01), Pi’s native working glyph retains its animated colour (R02), and the idle monitor adds no extra line compared with stock Pi (R03). From an empty editor, ↓ selects directly in the existing widget, ↑/↓ moves the selection there, and Enter opens that worker without a duplicate picker. Esc returns to the main editor. `/agents` retains session history (R05).
+**Done when:** The user can distinguish two workers with the same role, cancel one and receive the other's actual output. The widget follows Pi’s configured horizontal padding (R01), Pi’s native working glyph retains its animated colour (R02), and the idle monitor adds no extra line compared with stock Pi (R03). From an empty editor, ↓ selects directly in the existing widget, ↑/↓ moves the selection there, and Enter opens that worker without a duplicate picker. Esc returns to the main editor. `/agents` retains session history (R05). Inspection follows the same configured Pi inset throughout (R07).
 
 #### QA — P2 (Manual)
 
@@ -158,3 +158,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R04](revisions/R04-compact-widget.md) | 2026-12-28 | amend | P2 | Simplify the default sub-agent monitor (A) | applied |
 | [R05](revisions/R05-inline-selection.md) | 2026-12-28 | gap | P2 | Navigate the existing widget directly | applied |
 | [R06](revisions/R06-readable-conversation.md) | 2026-12-28 | amend | P2 | Conversation-first inspection (A) | applied |
+| [R07](revisions/R07-inspection-padding.md) | 2026-12-28 | amend | P2 | Match inspection to Pi padding | open |

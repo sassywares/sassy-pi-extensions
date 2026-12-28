@@ -303,3 +303,44 @@ test("structured conversations hide IDs, expand tools, and show errors", async (
   component.handleInput("\x1b"); component.handleInput("\x1b"); await pending;
   handlers.session_shutdown({}, ctx);
 });
+
+
+test("inspection shares live output and editor padding across views", async () => {
+  const handlers: Record<string, Function> = {};
+  let command: any, component: any, outputPad: number | undefined = 1, settings = true, editorPadding = 2;
+  let factory: any = () => ({ getText: () => "", getPaddingX: () => editorPadding, handleInput() {} });
+  const row: AgentRow = { id: "id", role: "worker", task: "abcdefghijklmno", activity: "", status: "running", steerReady: true, input: 0, output: 0, startedAt: Date.now(), lines: ["abcdefghijklmnopqrstuvwxyz"] };
+  const tui = { terminal: { rows: 20 }, requestRender() {} };
+  const ui = { getEditorComponent: () => factory, setEditorComponent: (f: any) => { factory = f; }, setWidget() {}, custom: (f: Function) => new Promise(resolve => { component = f(tui, {}, {}, resolve); }) };
+  const ctx = { mode: "tui", ui };
+  const pi = { on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; }, getSettings: () => settings ? { outputPad } : undefined };
+  installAgentUI(pi as any, () => [row], () => {}, async () => "accepted");
+  handlers.session_start({}, ctx);
+  factory(tui, {}, {});
+  const pending = command.handler("", ctx);
+  const check = (width: number, inset: number) => {
+    const lines: string[] = component.render(width);
+    for (const line of lines) {
+      expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      expect(line.startsWith(" ".repeat(inset))).toBe(true);
+      expect(line.endsWith(" ".repeat(inset))).toBe(true);
+    }
+    return lines.map(line => line.slice(inset, inset ? -inset : undefined));
+  };
+  try {
+    expect(check(40, 1)[0]).toContain("Agents");
+    outputPad = 0; expect(check(40, 0)[0]).toStartWith("Agents");
+    settings = false; expect(check(40, 2)[0]).toContain("Agents");
+    component.handleInput("\r");
+    const body = check(12, 2);
+    expect(body.join(" ")).toContain("abcdefgh");
+    expect(body.some(line => line.includes("─"))).toBe(true);
+    component.handleInput("i"); expect(check(40, 2).join(" ")).toContain("Worker ID");
+    component.handleInput("x"); expect(check(40, 2).join(" ")).toContain("confirm");
+    component.handleInput("n"); component.handleInput("s");
+    expect(check(40, 2)[0]).toContain("Steer worker");
+    component.handleInput("hello"); check(40, 2);
+    for (const width of [0, 1, 2, 3, 5]) check(width, Math.min(editorPadding, Math.max(0, Math.floor((width - 1) / 2))));
+    component.handleInput("\x1b"); await pending;
+  } finally { handlers.session_shutdown({}, ctx); }
+});

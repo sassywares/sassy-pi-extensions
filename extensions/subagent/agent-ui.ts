@@ -45,6 +45,12 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
   let refreshWidget: (() => void) | undefined;
   let inlineId: string | undefined;
   let inlineConfirm: string | undefined;
+  let installedEditor: { getPaddingX?: () => number } | undefined;
+  const paddingFor = (width: number) => {
+    const settings = pi.getSettings?.();
+    const configured = settings ? (settings.outputPad === 0 ? 0 : 1) : installedEditor?.getPaddingX?.() ?? 0;
+    return Math.min(Number.isFinite(configured) ? Math.max(0, Math.floor(configured)) : 0, Math.max(0, Math.floor((width - 1) / 2)));
+  };
 
   pi.on("session_start", (_event, ctx) => {
     session++;
@@ -52,7 +58,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     offsets.clear(); drafts.clear(); notices.clear(); sending.clear(); selectedTools.clear(); expandedTools.clear(); shownIds.clear();
     if (ctx.mode !== "tui") return;
     const prior = ctx.ui.getEditorComponent();
-    let installedEditor: { getPaddingX?: () => number } | undefined;
+    installedEditor = undefined;
     const factory: NonNullable<typeof prior> = (tui, theme, keys) => {
       const editor = prior ? prior(tui, theme, keys) : new CustomEditor(tui, theme, keys, { embedWorkingStatus: true });
       installedEditor = editor;
@@ -109,9 +115,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
         widgetPresent = true;
         ctx.ui.setWidget("subagent-monitor", (_tui, theme) => ({
           render(width) {
-            const settings = pi.getSettings?.();
-            const configured = settings ? (settings.outputPad === 0 ? 0 : 1) : installedEditor?.getPaddingX?.() ?? 0;
-            const padding = Math.min(Number.isFinite(configured) ? Math.max(0, Math.floor(configured)) : 0, Math.max(0, Math.floor((width - 1) / 2)));
+            const padding = paddingFor(width);
             const innerWidth = Math.max(0, width - 2 * padding);
             const inset = spaces(padding);
             const color = (name: "accent" | "muted" | "dim", text: string) => theme?.fg ? theme.fg(name, text) : text;
@@ -198,7 +202,11 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
           invalidate() {},
           dispose() { refreshView = undefined; },
           render(width: number) {
+            const padding = paddingFor(width);
+            const inset = spaces(padding);
+            width = Math.max(0, width - 2 * padding);
             viewWidth = width;
+            const pad = (lines: string[]) => lines.map(line => inset + line + inset);
             const allRows = list();
             const rows = allRows;
             if (selectedId) {
@@ -210,8 +218,8 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const height = Math.max(1, tui.terminal.rows - 4);
             if (conversation) {
               const row = allRows.find(item => item.id === conversation);
-              if (!row) return [clip("Agent no longer available · Esc main", width)];
-              if (composer) { const notice = notices.get(row.id); return [clip(`Steer ${row.role} · Enter queue · Esc main`, width), ...composer.render(width), ...(notice ? [clip(notice, width)] : [])].slice(0, Math.max(0, tui.terminal.rows)); }
+              if (!row) return pad([clip("Agent no longer available · Esc main", width)]);
+              if (composer) { const notice = notices.get(row.id); return pad([clip(`Steer ${row.role} · Enter queue · Esc main`, width), ...composer.render(width), ...(notice ? [clip(notice, width)] : [])].slice(0, Math.max(0, tui.terminal.rows))); }
               const lines = linesFor(row);
               const max = Math.max(0, lines.length - bodyHeight());
               const offset = Math.min(offsets.get(row.id) ?? max, max);
@@ -225,11 +233,11 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               const failure = tools(row).some(tool => tool.state === "error") ? " · tool failed" : "";
               const available = Math.max(0, tui.terminal.rows - 2);
               const extra = detail && tui.terminal.rows > 4 ? [color("dim", clip(detail, width))] : [];
-              return [color(confirming ? "error" : "accent", clip(top + failure, width)), ...extra, ...lines.slice(offset, offset + Math.max(0, available - extra.length)), color("dim", clip(confirming ? "y confirm n/Esc" : footer, width))].slice(0, Math.max(0, tui.terminal.rows));
+              return pad([color(confirming ? "error" : "accent", clip(top + failure, width)), ...extra, ...lines.slice(offset, offset + Math.max(0, available - extra.length)), color("dim", clip(confirming ? "y confirm n/Esc" : footer, width))].slice(0, Math.max(0, tui.terminal.rows)));
             }
             const heading = confirming ? "y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
             const start = Math.max(0, Math.min(selected - height + 1, rows.length - height));
-            return [clip(heading, width), ...(rows.length ? rows.slice(start, start + height).map((row, i) => clip(`${start + i === selected ? ">" : " "} ${summary(row, frame, Math.max(0, width - 2))}`, width)) : [clip("No agents in this session", width)])];
+            return pad([clip(heading, width), ...(rows.length ? rows.slice(start, start + height).map((row, i) => clip(`${start + i === selected ? ">" : " "} ${summary(row, frame, Math.max(0, width - 2))}`, width)) : [clip("No agents in this session", width)])]);
           },
           handleInput(data: string) {
             const allRows = list();
