@@ -97,7 +97,7 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 - Support ↓ from the empty main editor, ↑/↓ selection, Enter into the live worker conversation, and Esc back to main. Label the active conversation and return key, preserve drafts and scroll positions, and never move focus on completion. Hide the idle widget; let `/agents` reopen completed results in this session. Keep the list legible at narrow widths.
 - Test targeted cancellation with concurrent workers and document the controls.
 
-**Done when:** The user can distinguish two workers with the same role, cancel one and receive the other's actual output. The widget follows Pi’s configured horizontal padding (R01), Pi’s native working glyph retains its animated colour (R02), and the idle monitor adds no extra line compared with stock Pi (R03). From an empty editor, ↓ selects directly in the existing widget, ↑/↓ moves the selection there, and Enter opens that worker without a duplicate picker. Esc returns to the main editor. `/agents` retains session history (R05). Inspection follows the same configured Pi inset throughout (R07). Elapsed runtime starts at admission, excludes queuing, and stops on completion (R10).
+**Done when:** The user can distinguish two workers with the same role, cancel one and receive the other's actual output. The widget follows Pi’s configured horizontal padding (R01), Pi’s native working glyph retains its animated colour (R02), and the idle monitor adds no extra line compared with stock Pi (R03). From an empty editor, ↓ selects directly in the existing widget, ↑/↓ moves the selection there, and Enter opens that worker without a duplicate picker. Esc returns to the main editor. `/agents` retains session history (R05). Inspection follows the same configured Pi inset throughout (R07). Elapsed runtime starts at admission, excludes queuing, and stops on completion (R10). Separate the header from Task and the inspection controls from Pi’s session line (R12).
 
 #### QA — P2 (Manual)
 
@@ -165,3 +165,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R09](revisions/R09-activity-indicators.md) | 2026-12-28 | amend | P2 | Replace slow loading indicators | applied |
 | [R10](revisions/R10-execution-clock.md) | 2026-12-28 | amend | P2 | Exclude queue time from runtime | applied |
 | [R11](revisions/R11-worker-model.md) | 2026-12-28 | amend | P2 | Show the lowercase model ID at right | applied |
+| [R12](revisions/R12-inspection-spacing.md) | 2026-12-28 | gap | P2 | Separate the header, task and controls | open |

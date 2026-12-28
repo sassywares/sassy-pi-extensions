@@ -215,7 +215,11 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       await ctx.ui.custom<void>((tui, theme, _keys, done) => {
         refreshView = () => tui.requestRender();
         let viewWidth = 80;
-        const bodyHeight = () => Math.max(1, tui.terminal.rows - 2);
+        const bodyHeight = (row: AgentRow) => {
+          const detail = confirming || notices.has(row.id) || shownIds.has(row.id);
+          const rows = tui.terminal.rows;
+          return Math.max(1, rows - (rows >= 9 ? 7 : 2) - (detail && rows >= 5 ? 1 : 0));
+        };
         const tools = (row: AgentRow) => (conversationEntries(row) ?? []).filter(entry => entry.kind === "tool");
         const linesFor = (row: AgentRow, offsets?: Map<string, number>) => conversationLines(row, viewWidth, selectedTools.get(row.id) ?? 0, expandedTools.get(row.id) ?? new Set(), theme, offsets);
         return {
@@ -242,7 +246,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               if (!row) return pad([clip("Agent no longer available · Esc main", width)]);
               if (composer) { const notice = notices.get(row.id); return pad([clip(`Steer ${row.role} · Enter queue · Esc main`, width), ...composer.render(width), ...(notice ? [clip(notice, width)] : [])].slice(0, Math.max(0, tui.terminal.rows))); }
               const lines = linesFor(row);
-              const max = Math.max(0, lines.length - bodyHeight());
+              const max = Math.max(0, lines.length - bodyHeight(row));
               const offset = Math.min(offsets.get(row.id) ?? max, max);
               if (offsets.has(row.id)) offsets.set(row.id, offset);
               const queuedVersion = queuedAt.get(row.id);
@@ -262,9 +266,10 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
                 right && visibleWidth(left + right) + 2 <= width
                   ? color("accent", left) + spaces(width - visibleWidth(left + right)) + color("dim", right)
                   : color("accent", header);
-              const available = Math.max(0, tui.terminal.rows - 2);
-              const extra = detail && tui.terminal.rows > 4 ? [color("dim", clip(detail, width))] : [];
-              return pad([top, ...extra, ...lines.slice(offset, offset + Math.max(0, available - extra.length)), color("dim", clip(confirming ? "y confirm n/Esc" : footer, width))].slice(0, Math.max(0, tui.terminal.rows)));
+              const spacious = tui.terminal.rows >= 9;
+              const rule = color("dim", "─".repeat(width));
+              const extra = detail && tui.terminal.rows >= 5 ? [color("dim", clip(detail, width))] : [];
+              return pad([top, ...(spacious ? [rule, ""] : []), ...lines.slice(offset, offset + bodyHeight(row)), ...extra, ...(spacious ? [rule] : []), color("dim", clip(confirming ? "y confirm n/Esc" : footer, width)), ...(spacious ? [rule, ""] : [])].slice(0, Math.max(0, tui.terminal.rows)));
             }
             const heading = confirming ? "y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
             const start = Math.max(0, Math.min(selected - height + 1, rows.length - height));
@@ -302,7 +307,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
                 const positions = new Map<string, number>();
                 linesFor(row, positions);
                 const index = positions.get(tools(row)[selectedTools.get(row.id) ?? 0].id) ?? -1;
-                if (index >= 0) offsets.set(row.id, Math.max(0, index - Math.floor(bodyHeight() / 2)));
+                if (index >= 0) offsets.set(row.id, Math.max(0, index - Math.floor(bodyHeight(row) / 2)));
               } else if (row && matchesKey(data, "enter") && tools(row).length) {
                 const tool = tools(row)[selectedTools.get(row.id) ?? 0];
                 if (tool?.kind === "tool") {
@@ -312,7 +317,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
                   const positions = new Map<string, number>();
                   linesFor(row, positions);
                   const index = positions.get(tool.id);
-                  if (index !== undefined) offsets.set(row.id, Math.max(0, index - Math.floor(bodyHeight() / 2)));
+                  if (index !== undefined) offsets.set(row.id, Math.max(0, index - Math.floor(bodyHeight(row) / 2)));
                 }
               } else if (row && data === "s" && steer && row.status === "running" && row.steerReady) {
                 const id = row.id;
@@ -345,7 +350,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
                 };
                 composer = input;
               } else if (row && (matchesKey(data, "up") || matchesKey(data, "down"))) {
-                const max = Math.max(0, linesFor(row).length - bodyHeight());
+                const max = Math.max(0, linesFor(row).length - bodyHeight(row));
                 const next = Math.max(0, Math.min(max, (offsets.get(row.id) ?? max) + (matchesKey(data, "up") ? -1 : 1)));
                 if (next === max) offsets.delete(row.id); else offsets.set(row.id, next);
               }

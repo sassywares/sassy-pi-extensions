@@ -17,11 +17,12 @@ export function conversationLines(row: AgentRow, width: number, selected: number
   if (width <= 0) return [];
   const color = (name: string, text: string) => theme?.fg ? theme.fg(name, text) : text;
   const divider = color("dim", "─".repeat(width));
-  const lines = [color("accent", "Task"), ...wrap(row.task, width), divider];
+  const lines = [color("accent", "Task"), "", ...wrap(row.task, width)];
   const entries = conversationEntries(row);
   if (!entries) return [...lines, ...row.lines.flatMap(line => wrap(line, width))];
   let toolIndex = 0;
   for (const entry of entries) {
+    lines.push(divider);
     if (entry.kind === "assistant") {
       const markdownTheme = getMarkdownTheme();
       const identity = theme && typeof theme === "object" ? theme : markdownTheme;
@@ -33,7 +34,7 @@ export function conversationLines(row: AgentRow, width: number, selected: number
         markdownCache.set(key, rendered);
         if (markdownCache.size > 64) markdownCache.delete(markdownCache.keys().next().value!);
       }
-      lines.push(...rendered, divider);
+      lines.push(...rendered);
     } else {
       const index = toolIndex++;
       toolOffsets?.set(entry.id, lines.length);
@@ -41,7 +42,6 @@ export function conversationLines(row: AgentRow, width: number, selected: number
       const prefix = `${index === selected ? "❯" : " "} ${isOpen ? "▾" : "▸"} ${plain(entry.name)}${entry.summary ? ` · ${plain(entry.summary)}` : ""} · ${entry.state}${!isOpen && entry.state === "success" && entry.output ? ` · ${plain(entry.output).slice(0, 120)}` : ""}`;
       lines.push(color(entry.state === "error" ? "error" : entry.state === "running" ? "accent" : "muted", truncateToWidth(prefix, width)));
       if (isOpen && entry.output) lines.push(...wrap(entry.output, width).map(line => color(entry.state === "error" ? "error" : "dim", line)));
-      lines.push(divider);
     }
   }
   return lines;

@@ -39,14 +39,14 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
   rows[2].status = "completed"; expect(component.render(80).join(" ")).toContain("completed");
   rows[2].lines = Array.from({ length: 12 }, (_, i) => `line-${i}`);
   component.handleInput("\x1b[A"); component.handleInput("\x1b[A");
-  expect(component.render(80).join(" ")).toContain("line-4");
+  expect(component.render(80).join(" ")).toContain("line-7");
   component.handleInput("\x1b");
   expect(text).toBe(""); expect(editor.focused).toBe(true);
   await Promise.resolve();
   expect(widget).toBeDefined();
   const history = command.handler("", ctx); component.render(80);
   component.handleInput("\x1b[B"); component.handleInput("\x1b[B"); component.handleInput("\r");
-  expect(component.render(80).join(" ")).toContain("line-4");
+  expect(component.render(80).join(" ")).toContain("line-7");
   component.handleInput("\x1b"); component.handleInput("\x1b"); await history;
   rows[1].status = "completed";
   const pending = command.handler("", ctx); expect(component.render(80).join(" ")).toContain("worker #old"); finish(); await pending;
@@ -344,6 +344,33 @@ test("wraps visual lines, remembers scroll after reopening, and accepts optional
   const pending = command.handler("", ctx); component.render(10); component.handleInput("\r");
   expect(component.render(10).join("")).toContain("abcdefghij");
   component.handleInput("\x1b"); component.handleInput("\x1b"); await pending;
+  handlers.session_shutdown({}, ctx);
+});
+
+test("inspection separates header and footer while keeping short views navigable", async () => {
+  const handlers: Record<string, Function> = {};
+  let command: any, component: any;
+  const row: AgentRow = { id: "id", role: "worker", task: "the task", activity: "", status: "running", input: 0, output: 0, lines: [], entries: [{ kind: "tool", id: "tool", name: "read", state: "running" }] };
+  const tui = { terminal: { rows: 20 }, requestRender() {} };
+  const ui = { getEditorComponent: () => undefined, setEditorComponent() {}, setWidget() {}, custom: (f: Function) => new Promise(resolve => { component = f(tui, {}, {}, resolve); }) };
+  const ctx = { mode: "tui", ui };
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; } } as any, () => [row], () => {});
+  handlers.session_start({}, ctx);
+  const pending = command.handler("", ctx);
+  component.render(40); component.handleInput("\r");
+  const lines: string[] = component.render(40);
+  expect(lines[1]).toContain("─"); expect(lines[2].trim()).toBe("");
+  expect(lines[3]).toContain("Task"); expect(lines[4].trim()).toBe("");
+  expect(lines[5]).toContain("the task");
+  const footer = lines.findIndex(line => line.includes("Esc main"));
+  expect(lines[footer - 1]).toContain("─"); expect(lines[footer + 1]).toContain("─"); expect(lines[footer + 2].trim()).toBe("");
+  tui.terminal.rows = 6;
+  expect(component.render(40).length).toBeLessThanOrEqual(6);
+  component.handleInput("\x1b[A");
+  expect(component.render(40).join(" ")).toContain("Task");
+  component.handleInput("\t"); expect(component.render(40).join(" ")).toContain("read");
+  component.handleInput("x"); expect(component.render(40).join(" ")).toContain("confirm");
+  component.handleInput("n"); component.handleInput("\x1b"); component.handleInput("\x1b"); await pending;
   handlers.session_shutdown({}, ctx);
 });
 
