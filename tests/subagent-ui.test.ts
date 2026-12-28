@@ -24,13 +24,17 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
   text = "draft"; editor.handleInput("\x1b[B"); expect(forwarded).toBe(1);
   text = ""; autocomplete = true; editor.handleInput("\x1b[B"); expect(forwarded).toBe(2);
   autocomplete = false; editor.handleInput("\x1b[B");
-  expect(component.render(80).join(" ")).toContain("worker #a");
-  expect(component.render(80).join(" ")).not.toContain("worker #old");
-  expect(component.render(24).join(" ")).toContain("↑1.2k ↓5 0s");
-  expect(component.render(1).every((line: string) => visibleWidth(line) <= 1)).toBe(true);
-  component.handleInput("\x1b[B"); component.handleInput("x"); component.handleInput("y");
+  expect(component).toBeUndefined();
+  expect(widget(tui).render(80).join(" ")).toContain("❯");
+  editor.handleInput("\x1b[B"); editor.handleInput("x");
+  expect(widget(tui).render(80).join(" ")).toContain("y confirm");
+  expect(widget(tui).render(12).join(" ")).toContain("y confirm");
+  editor.handleInput("\x02"); expect(inputs.at(-1)).toBe("\x02");
+  editor.handleInput("\x1b[B"); editor.handleInput("\x1b[B"); editor.handleInput("x");
+  editor.handleInput("y");
   expect(cancelled).toEqual(["b"]);
-  component.handleInput("\r"); expect(component.render(80).join(" ")).toContain("worker #b · running · Esc main");
+  editor.handleInput("\r"); expect(component.render(80).join(" ")).toContain("worker #b · running · Esc main");
+  expect(widget).toBeUndefined();
   expect(component.render(80).join(" ")).toContain("response-b");
   rows[2].status = "completed"; expect(component.render(80).join(" ")).toContain("completed");
   rows[2].lines = Array.from({ length: 12 }, (_, i) => `line-${i}`);
@@ -39,6 +43,7 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
   component.handleInput("\x1b");
   expect(text).toBe(""); expect(editor.focused).toBe(true);
   await Promise.resolve();
+  expect(widget).toBeDefined();
   const history = command.handler("", ctx); component.render(80);
   component.handleInput("\x1b[B"); component.handleInput("\x1b[B"); component.handleInput("\r");
   expect(component.render(80).join(" ")).toContain("line-4");
@@ -49,6 +54,42 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
   expect(factory).toBe(base);
 });
 
+
+test("inline selection and confirmation never retarget on completion", async () => {
+  const handlers: Record<string, Function> = {};
+  const forwarded: string[] = [];
+  let factory: any = () => ({ getText: () => "", handleInput(data: string) { forwarded.push(data); } }), widget: any, component: any;
+  const rows: AgentRow[] = ["a", "b"].map(id => ({ id, role: "worker", task: id, activity: "", status: "running", input: 0, output: 0, startedAt: Date.now(), lines: [id] }));
+  const cancelled: string[] = [];
+  const tui = { terminal: { rows: 10 }, requestRender() {} };
+  const ui = { getEditorComponent: () => factory, setEditorComponent: (f: any) => { factory = f; }, setWidget: (_k: string, v: any) => { widget = v; }, custom: (f: Function) => new Promise(resolve => { component = f(tui, {}, {}, resolve); }) };
+  const ctx = { mode: "tui", ui };
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand() {} } as any, () => rows, id => cancelled.push(id));
+  handlers.session_start({}, ctx);
+  const editor = factory(tui, {}, {});
+  editor.handleInput("\x1b[B"); editor.handleInput("x");
+  rows[0].status = "completed";
+  await Bun.sleep(550);
+  expect(widget(tui).render(80).join(" ")).not.toContain("y confirm");
+  editor.handleInput("\x1b[B"); editor.handleInput("x"); editor.handleInput("y");
+  expect(cancelled).toEqual(["b"]);
+  editor.handleInput("\r");
+  expect(component.render(80).join(" ")).toContain("worker #b · running");
+  expect(widget).toBeUndefined();
+  component.handleInput("\x1b"); await Promise.resolve();
+  rows[0].status = "running";
+  editor.handleInput("\x1b[B"); editor.handleInput("x");
+  rows[0].status = "completed";
+  editor.handleInput("y");
+  expect(cancelled).toEqual(["b"]);
+  expect(forwarded).toEqual(["y"]);
+  editor.handleInput("\x1b[B");
+  rows[1].status = "completed";
+  await Bun.sleep(550);
+  editor.handleInput("\r");
+  expect(forwarded.at(-1)).toBe("\r");
+  handlers.session_shutdown({}, ctx);
+});
 
 test("idle monitor leaves native spacing untouched and clears only installed widgets", async () => {
   const handlers: Record<string, Function> = {};
@@ -226,10 +267,11 @@ test("wraps visual lines, remembers scroll after reopening, and accepts optional
   const ctx = { mode: "tui", ui };
   installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; } } as any, () => [row], () => {});
   handlers.session_start({}, ctx);
-  factory(tui, {}, {}).handleInput("\x1b[B");
+  const editor = factory(tui, {}, {});
+  editor.handleInput("\x1b[B");
+  expect(component).toBeUndefined();
+  editor.handleInput("\r");
   expect(component).toBeDefined();
-  expect(component.render(35).join(" ")).toContain("↑1.2k ↓5");
-  component.handleInput("\r");
   expect(component.render(10).join("")).toContain("uvwxyz0123456789");
   component.handleInput("\x1b[A"); component.handleInput("\x1b[A");
   expect(component.render(10).join("")).toContain("abcdefghij");

@@ -39,9 +39,13 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
   const sending = new Set<string>();
   let session = 0;
   let refreshView: (() => void) | undefined;
+  let refreshWidget: (() => void) | undefined;
+  let inlineId: string | undefined;
+  let inlineConfirm: string | undefined;
 
   pi.on("session_start", (_event, ctx) => {
     session++;
+    inlineId = undefined; inlineConfirm = undefined;
     offsets.clear(); drafts.clear(); notices.clear(); sending.clear();
     if (ctx.mode !== "tui") return;
     const prior = ctx.ui.getEditorComponent();
@@ -52,9 +56,40 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       const handle = editor.handleInput.bind(editor);
       editor.handleInput = (data: string) => {
         const state = editor as typeof editor & { focused?: boolean; capturesViewportInput?: boolean };
-        if (state.focused !== false && state.capturesViewportInput !== true && editor.getText() === "" && matchesKey(data, "down") && list().some(live)) {
-          void show(ctx, true);
-          return;
+        if (!open && state.focused !== false && state.capturesViewportInput !== true && editor.getText() === "") {
+          const rows = list().filter(live);
+          if (inlineId && !rows.some(row => row.id === inlineId)) {
+            inlineConfirm = undefined;
+            if (rows.length && (matchesKey(data, "up") || matchesKey(data, "down"))) {
+              inlineId = rows[matchesKey(data, "up") ? rows.length - 1 : 0].id;
+              refreshWidget?.();
+              return;
+            }
+            inlineId = undefined;
+            refreshWidget?.();
+            handle(data);
+            return;
+          }
+          if (inlineId) {
+            if (inlineConfirm) {
+              if (data === "y" || data === "Y") { if (list().some(row => row.id === inlineConfirm && live(row))) cancel(inlineConfirm); inlineConfirm = undefined; }
+              else if (data === "n" || matchesKey(data, "escape")) inlineConfirm = undefined;
+              else { inlineConfirm = undefined; inlineId = undefined; handle(data); }
+            } else if (matchesKey(data, "escape")) inlineId = undefined;
+            else if (matchesKey(data, "up") || matchesKey(data, "down")) {
+              const index = rows.findIndex(row => row.id === inlineId);
+              if (index >= 0) inlineId = rows[Math.max(0, Math.min(rows.length - 1, index + (matchesKey(data, "up") ? -1 : 1)))]?.id;
+            } else if (matchesKey(data, "enter")) {
+              const id = inlineId;
+              inlineId = undefined;
+              if (list().some(row => row.id === id)) void show(ctx, id);
+            } else if (data === "x") {
+              if (rows.some(row => row.id === inlineId)) inlineConfirm = inlineId;
+            } else { inlineId = undefined; handle(data); }
+            refreshWidget?.();
+            return;
+          }
+          if (matchesKey(data, "down") && rows.length) { inlineId = rows[0].id; refreshWidget?.(); return; }
         }
         handle(data);
       };
@@ -65,7 +100,9 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     const refresh = () => {
       frame++;
       const rows = list().filter(live);
-      if (rows.length) {
+      if (inlineConfirm && !rows.some(row => row.id === inlineConfirm)) inlineConfirm = undefined;
+      if (!rows.length) { inlineId = undefined; inlineConfirm = undefined; }
+      if (rows.length && !open) {
         widgetPresent = true;
         ctx.ui.setWidget("subagent-monitor", (_tui, theme) => ({
           render(width) {
@@ -78,7 +115,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const running = rows.filter(row => row.status === "running").length;
             const queued = rows.length - running;
             const heading = `Sub-agents  ${running} running${queued ? ` · ${queued} queued` : ""}`;
-            const hint = "↓ inspect · /agents";
+            const hint = inlineConfirm ? "Cancel this agent? y confirm · n/Esc back" : inlineId ? "↑↓ select · Enter open · x cancel · Esc back" : "↓ inspect · /agents";
             const header = visibleWidth(heading) + 2 + visibleWidth(hint) <= innerWidth
               ? heading + spaces(innerWidth - visibleWidth(heading) - visibleWidth(hint)) + color("dim", hint)
               : clip(heading, innerWidth);
@@ -92,19 +129,25 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const lines = rows.map((row, i) => {
               if (innerWidth === 0) return "";
               const icon = row.status === "queued" ? "○" : ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][frame % 10];
+              const gutter = innerWidth >= 2 ? color(row.id === inlineId ? "accent" : "dim", row.id === inlineId ? "❯ " : "  ") : "";
+              const rowWidth = innerWidth - visibleWidth(gutter);
+              if (!rowWidth) return gutter;
               const glyph = color(row.status === "queued" ? "muted" : "accent", icon);
               const role = clean(row.role);
               const stats = spaces(inputWidth - visibleWidth(inputs[i])) + inputs[i] + " " + spaces(outputWidth - visibleWidth(outputs[i])) + outputs[i] + "   " + spaces(timeWidth - visibleWidth(times[i])) + times[i];
               const baseWidth = 2 + visibleWidth(role);
-              if (baseWidth + 2 + visibleWidth(stats) > innerWidth) return glyph + clip(` ${role}`, Math.max(0, innerWidth - 1));
-              const available = innerWidth - baseWidth - 2 - visibleWidth(stats);
+              if (baseWidth + 2 + visibleWidth(stats) > rowWidth) return gutter + glyph + clip(` ${role}`, Math.max(0, rowWidth - 1));
+              const available = rowWidth - baseWidth - 2 - visibleWidth(stats);
               const roleGap = roleWidth - visibleWidth(role);
               const excerptRoom = available - roleGap - 2;
               const excerpt = excerptRoom > 0 ? clip(row.task, excerptRoom) : "";
               const middle = excerpt ? spaces(roleGap + 2) + color("dim", excerpt) : "";
-              return glyph + ` ${role}` + middle + spaces(innerWidth - baseWidth - visibleWidth(middle) - visibleWidth(stats)) + color("dim", stats);
+              return gutter + glyph + ` ${role}` + middle + spaces(rowWidth - baseWidth - visibleWidth(middle) - visibleWidth(stats)) + color("dim", stats);
             });
-            return [header, ...lines].map(line => inset + line + inset);
+            const headers = inlineConfirm && visibleWidth(heading) + 2 + visibleWidth(hint) > innerWidth
+              ? wrapTextWithAnsi(hint, Math.max(1, innerWidth)).map(line => clip(line, innerWidth))
+              : [header];
+            return [...headers, ...lines].map(line => inset + line + inset);
           },
           invalidate() {},
         }));
@@ -114,6 +157,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       }
       refreshView?.();
     };
+    refreshWidget = refresh;
     refresh();
     timer = setInterval(refresh, 500);
     cleanup = () => {
@@ -122,19 +166,22 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       if (widgetPresent) ctx.ui.setWidget("subagent-monitor", undefined);
       widgetPresent = false;
       if (ctx.ui.getEditorComponent() === factory) ctx.ui.setEditorComponent(prior);
-      refreshView = undefined;
+      refreshView = undefined; refreshWidget = undefined;
+      inlineId = undefined; inlineConfirm = undefined;
     };
   });
   let cleanup: (() => void) | undefined;
   pi.on("session_shutdown", () => { session++; cleanup?.(); cleanup = undefined; });
   pi.registerCommand("agents", { description: "Inspect and cancel subagents", handler: async (_args, ctx) => { if (ctx.mode === "tui") await show(ctx); } });
 
-  async function show(ctx: ExtensionContext, liveOnly = false): Promise<void> {
+  async function show(ctx: ExtensionContext, initialConversation?: string): Promise<void> {
     if (open) return;
+    inlineId = undefined; inlineConfirm = undefined;
     open = true;
+    refreshWidget?.();
     let selected = 0;
     let selectedId: string | undefined;
-    let conversation: string | undefined;
+    let conversation: string | undefined = initialConversation;
     let confirming: string | undefined;
     let composer: Input | undefined;
     try {
@@ -147,7 +194,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
           render(width: number) {
             viewWidth = width;
             const allRows = list();
-            const rows = liveOnly ? allRows.filter(live) : allRows;
+            const rows = allRows;
             if (selectedId) {
               const index = rows.findIndex(row => row.id === selectedId);
               if (index >= 0) selected = index;
@@ -172,7 +219,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
           },
           handleInput(data: string) {
             const allRows = list();
-            const rows = liveOnly ? allRows.filter(live) : allRows;
+            const rows = allRows;
             if (selectedId) {
               const index = rows.findIndex(row => row.id === selectedId);
               if (index >= 0) selected = index;
@@ -228,6 +275,6 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
           },
         };
       });
-    } finally { open = false; refreshView = undefined; }
+    } finally { open = false; refreshView = undefined; refreshWidget?.(); }
   }
 }

@@ -50,7 +50,7 @@ A TUI subagent dispatch that returns a job ID after authorization and delivers o
 
 ## Worker monitor
 
-The TUI's session-scoped view of individual queued, running, and finished subagent workers. Each has its own ID, activity, reported token totals, and transcript; cancellation targets one live worker. The live widget shows only queued and running workers, while `/agents` includes finished workers until the session resets.
+The TUI's session-scoped view of individual queued, running, and finished subagent workers. Each has its own ID, activity, reported token totals, and transcript; cancellation targets one live worker. The live widget shows and directly selects only queued and running workers, while `/agents` includes finished workers until the session resets. A selection retains its worker identity if that worker finishes.
 
 ## Worker steering
 
