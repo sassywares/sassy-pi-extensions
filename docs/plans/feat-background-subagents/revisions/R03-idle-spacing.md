@@ -3,12 +3,12 @@ artifact: revision
 r: 3
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: c238122c8ccd7ba24b530766ecb7161938d5f7ee
 ---
 
 # R03 — Preserve native idle spacing
@@ -43,3 +43,8 @@ commit: null
 
 - **R03.1 — amend · P2.** When there are no live workers, reserve no additional row compared with stock Pi.
   - Superseded: none — appends to P2’s Done when.
+
+## Recorded
+
+- R03.1 applied: idle monitor presence is tracked and cleared on transition or teardown; 6 UI tests passed.
+- Supersession: none.
