@@ -196,6 +196,21 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
     expect(lines[1]).toMatch(/\x1b\[31m[◜◝◞◟]\x1b\[0m/);
     expect(lines[2]).toContain("\x1b[32m○\x1b[0m");
     expect(lines[1]).toContain("\x1b[90mfirst");
+    rows[0].task = "界界 a long task that must be clipped in the compact widget";
+    const clipped = render(42)[1];
+    let foreground = "", text = "";
+    const colors: string[] = [];
+    for (const part of clipped.match(/\x1b\[[0-9;]*m|[^\x1b]+/g) ?? []) {
+      if (part.startsWith("\x1b[")) foreground = part.slice(2, -1) === "0" ? "" : part.slice(2, -1);
+      else { text += part; colors.push(...Array.from(part, () => foreground)); }
+    }
+    const excerptStart = Array.from(text.slice(0, text.indexOf("界"))).length;
+    const dotsEnd = Array.from(text.slice(0, text.indexOf("...") + 3)).length;
+    expect(text).toContain("界界");
+    expect(text).toContain("...");
+    expect(colors.slice(excerptStart, dotsEnd)).toEqual(Array(dotsEnd - excerptStart).fill("90"));
+    for (const width of [20, 25, 30, 35, 40]) expect(render(width).every(line => visibleWidth(line) <= width)).toBe(true);
+    rows[0].task = "first\x1b[31m task界";
     expect(lines.join(" ")).not.toContain("secret-");
     expect(lines[1]).not.toContain("\x1b[31m task");
     const plain = lines.map(line => line.replace(/\x1b\[[0-9;]*m/g, ""));

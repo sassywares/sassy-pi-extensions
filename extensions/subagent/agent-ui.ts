@@ -1,5 +1,5 @@
 import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Input, matchesKey, truncateToWidth, wrapTextWithAnsi, visibleWidth } from "@earendil-works/pi-tui";
+import { Input, matchesKey, stripTerminalSequences, truncateToWidth, wrapTextWithAnsi, visibleWidth } from "@earendil-works/pi-tui";
 import { isLiveAgent as live, type AgentRow } from "./history.js";
 import { conversationEntries, conversationLines } from "./conversation.js";
 
@@ -159,7 +159,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               const available = rowWidth - baseWidth - 2 - visibleWidth(stats) - visibleWidth(model);
               const roleGap = roleWidth - visibleWidth(role);
               const excerptRoom = available - roleGap - 2;
-              const excerpt = excerptRoom > 0 ? clip(row.task, excerptRoom) : "";
+              const excerpt = excerptRoom > 0 ? stripTerminalSequences(clip(row.task, excerptRoom)) : "";
               const middle = excerpt ? spaces(roleGap + 2) + color("dim", excerpt) : "";
               return gutter + glyph + ` ${role}` + middle + spaces(rowWidth - baseWidth - visibleWidth(middle) - visibleWidth(model) - visibleWidth(stats)) + color("dim", model + stats);
             });
