@@ -36,6 +36,15 @@ const started = (name: string) => fs.existsSync(path.join(dir, `${name}.started`
 const release = (name: string) => fs.writeFileSync(path.join(dir, `${name}.release`), "");
 const run = (params: any, signal = new AbortController().signal) => tool.execute("call", { agentScope: "project", ...params }, signal, undefined, ctx);
 const single = (task: string) => ({ agent: "fixture", task });
+async function steerWhenReady(id: string, message: string) {
+  const end = Date.now() + 4000;
+  while (true) {
+    const result = await tool.execute("steer", { steer: id, message }, new AbortController().signal, undefined, ctx);
+    if (!result.isError || result.content?.[0]?.text !== `Worker ${id} is still starting; try again when ready.`) return result;
+    if (Date.now() >= end) throw new Error(`Timed out waiting to steer ${id}: ${result.content[0].text}`);
+    await Bun.sleep(10);
+  }
+}
 const fixtureAPI = () => ({ events, on: registerHook, registerCommand: (name: string, value: any) => { commands[name] = value; }, registerShortcut: (key: string, value: any) => { shortcuts[key] = value; }, registerTool: (t: any) => { tool = t; }, getSettings: () => ({}), sendMessage: (...args: any[]) => messages.push(args) });
 
 beforeEach(() => {
@@ -69,8 +78,8 @@ describe("controlled child dispatch", () => {
     events.emit("sassy:mode", { mode: "ask" });
     expect((await steer(ids[0], "blocked")).content[0].text).toContain("Ask");
     events.emit("sassy:mode", { mode: "work" });
-    expect((await steer(ids[0], "only-a")).content[0].text).toContain("queued");
-    expect((await steer(ids[1], "only-b")).content[0].text).toContain("queued");
+    expect((await steerWhenReady(ids[0], "only-a")).content[0].text).toContain("queued");
+    expect((await steerWhenReady(ids[1], "only-b")).content[0].text).toContain("queued");
     expect(JSON.parse(fs.readFileSync(path.join(dir, "barrier-a.steers"), "utf8"))).toEqual(["only-a"]);
     expect(JSON.parse(fs.readFileSync(path.join(dir, "barrier-b.steers"), "utf8"))).toEqual(["only-b"]);
     release("barrier-a");
@@ -90,8 +99,7 @@ describe("controlled child dispatch", () => {
     await until(() => started("barrier-delayed"), "delayed child starts");
     const steer = () => tool.execute("steer", { steer: id, message: "hello" }, new AbortController().signal, undefined, ctx);
     expect((await steer()).content[0].text).toContain("still starting");
-    await Bun.sleep(400);
-    expect((await steer()).content[0].text).toContain("queued");
+    expect((await steerWhenReady(id, "hello")).content[0].text).toContain("queued");
     release("barrier-delayed");
     await until(() => messages.length === 1, "delayed completion");
     await run(single("post-start-failure"));
@@ -120,6 +128,28 @@ describe("controlled child dispatch", () => {
       if (ceiling === undefined) delete process.env.PI_SUBAGENT_TOOL_TIMEOUT_MS; else process.env.PI_SUBAGENT_TOOL_TIMEOUT_MS = ceiling;
     }
   }, 15000);
+
+  test("child-reported model supersedes the resolved provider-qualified fallback", async () => {
+    fs.writeFileSync(path.join(dir, ".pi/agents/fixture.md"), "---\nname: fixture\ndescription: test\nmodel: Provider/Mixed-Case-Suffix\n---\nfixture\n");
+    await run(single("fallback-model"));
+    await until(() => started("fallback-model"), "fallback model child");
+    const fallback = commands.agents.handler("", ctx);
+    component.render(100); component.handleInput("\r");
+    expect(component.render(100)[0]).toContain("mixed-case-suffix");
+    expect(component.render(100)[0]).not.toContain("Provider/");
+    finish(); await fallback;
+    release("fallback-model");
+    await until(() => messages.length === 1, "fallback completion");
+    await run(single("reported-model"));
+    await until(() => started("reported-model"), "reported model child");
+    const pending = commands.agents.handler("", ctx);
+    component.render(100); component.handleInput("\x1b[B"); component.handleInput("\r");
+    await until(() => component.render(100).join(" ").includes("child-model-suffix"), "child model in monitor");
+    expect(component.render(100).join(" ")).not.toContain("mixed-case-suffix");
+    finish(); await pending;
+    release("reported-model");
+    await until(() => messages.length === 2, "reported model completion");
+  });
 
   test("environment concurrency override is applied at module load", async () => {
     const previous = process.env.PI_SUBAGENT_CONCURRENCY;

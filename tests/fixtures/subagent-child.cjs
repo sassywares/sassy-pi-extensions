@@ -17,6 +17,7 @@ function start(task) {
     child.unref();
   }
   if (rpc) emit({ type: "agent_start" });
+  if (name === "reported-model") emit({ type: "message_start", message: { role: "assistant", model: "Child-Model-Suffix" } });
   // A barrier task holds a simulated tool open until its ordinary release key.
   if (rpc && name.startsWith("barrier")) {
     emit({ type: "tool_execution_start", toolCallId: "fixture-tool", toolName: "fixture", args: {} });

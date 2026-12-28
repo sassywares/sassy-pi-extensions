@@ -617,6 +617,7 @@ async function runSingleAgent(
 					finishRpc();
 				}
 				recordTranscript(event);
+				if ((event.type === "message_start" || event.type === "message_update" || event.type === "message_end") && event.message?.role === "assistant" && typeof event.message.model === "string" && event.message.model) row.model = event.message.model;
 				if (event.type === "message_start" && event.message?.role === "user") row.userMessages = (row.userMessages ?? 0) + 1;
 				if (event.type === "tool_execution_start") {
 					row.activity = `Tool: ${event.toolName ?? "running"}`;
@@ -992,6 +993,9 @@ export default function (pi: ExtensionAPI) {
 			const id = randomUUID();
 			const runScheduled = async (defaults: DispatchDefaults, agent: string, task: string, cwd: string | undefined, step: number | undefined, onChildUpdate: OnUpdateCallback | undefined, details: (results: SingleResult[]) => SubagentDetails) => {
 				const { row, controller } = history.create(agent, task, id);
+				const config = agents.find(a => a.name === agent);
+				const selected = config && resolveAgentModel(config, defaults.profile ?? { name: DEFAULT_PROFILE, source: "default" as const }, defaults).model;
+				row.model = selected?.includes("/") ? selected.slice(selected.indexOf("/") + 1) : selected;
 				const childSignal = AbortSignal.any([dispatchSignal, controller.signal]);
 				const promise = owner.run(async (sessionSignal) => {
 					row.status = "running";

@@ -178,7 +178,7 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
   let outputPad: number | undefined = 0;
   const now = Date.now();
   const rows: AgentRow[] = [
-    { id: "secret-id", dispatchId: "secret-job", role: "worker", task: "first\x1b[31m task界", activity: "secret-tool", status: "running", input: 12400, output: 2100, startedAt: now - 84000, lines: [] },
+    { id: "secret-id", dispatchId: "secret-job", role: "worker", model: "GPT-6.3-ASTRA-preview\x1b[31m", task: "first\x1b[31m task界", activity: "secret-tool", status: "running", input: 12400, output: 2100, startedAt: now - 84000, lines: [] },
     { id: "other-id", role: "scout", task: "second task", activity: "hidden", status: "queued", input: 0, output: 0, lines: [] },
   ];
   const ui = { getEditorComponent: () => factory, setEditorComponent: (f: any) => { factory = f; }, setWidget: (_key: string, value: any) => { widget = value; } };
@@ -204,6 +204,9 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
       expect(start).toBeGreaterThanOrEqual(0);
       return visibleWidth(line.slice(0, start)) + visibleWidth(field);
     };
+    expect(plain[1]).toContain("gpt-6.3-astra-preview");
+    expect(plain[2]).not.toContain("astra");
+    expect(render(35).join(" ")).not.toContain("astra");
     expect(plain[2]).not.toMatch(/[↑↓]|\d+s/);
     expect(render(90)[2]).toBe(lines[2]);
     rows[1].status = "running";
@@ -358,6 +361,18 @@ test("structured conversations hide IDs, expand tools, and show errors", async (
   handlers.session_start({}, ctx);
   const pending = command.handler("", ctx);
   component.render(80); component.handleInput("\r");
+  row.model = "Mixed-Case-Suffix\x1b[31m";
+  const wide = component.render(80)[0];
+  expect(wide).toContain("tool failed");
+  expect(wide).toContain("mixed-case-suffix [31m");
+  expect(wide.endsWith("↑0 ↓0")).toBe(true);
+  expect(wide).not.toContain("\x1b");
+  const narrow = component.render(40)[0];
+  expect(narrow).toContain("tool failed");
+  expect(narrow).not.toContain("mixed-case");
+  expect(visibleWidth(narrow)).toBeLessThanOrEqual(40);
+  row.model = undefined;
+  expect(component.render(80)[0]).not.toContain("mixed-case");
   let text = component.render(80).join(" ");
   expect(text).not.toContain("private-worker"); expect(text).toContain("hidden result"); expect(text).toContain("visible failure");
   component.handleInput("\r"); expect(component.render(80).join(" ")).toContain("hidden result");

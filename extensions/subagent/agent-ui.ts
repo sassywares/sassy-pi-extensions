@@ -5,6 +5,7 @@ import { conversationEntries, conversationLines } from "./conversation.js";
 
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 const clip = (value: string, width: number) => truncateToWidth(clean(value), Math.max(0, width));
+const modelLabel = (row: AgentRow) => clean(row.model ?? "").trim().toLowerCase();
 const count = (n: number) => n < 1000 ? String(n) : n < 1_000_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
 const elapsed = (row: AgentRow) => row.startedAt === undefined ? "" : `${Math.max(0, Math.floor(((row.endedAt ?? Date.now()) - row.startedAt) / 1000))}s`;
 const label = (row: AgentRow) => `${row.role} #${row.id.slice(0, 8)}${row.dispatchId ? ` job:${row.dispatchId.slice(0, 8)}` : ""}`;
@@ -140,6 +141,9 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const outputWidth = Math.max(...outputs.map(visibleWidth));
             const timeWidth = Math.max(...times.map(visibleWidth));
             const roleWidth = Math.max(...rows.map(row => visibleWidth(clean(row.role))));
+            const models = rows.map(modelLabel);
+            const modelWidth = Math.max(...models.map(visibleWidth));
+            const showModels = modelWidth > 0 && rows.every((row, i) => 2 + roleWidth + 4 + modelWidth + 2 + visibleWidth(spaces(inputWidth - visibleWidth(inputs[i])) + inputs[i] + " " + spaces(outputWidth - visibleWidth(outputs[i])) + outputs[i] + "   " + spaces(timeWidth - visibleWidth(times[i])) + times[i]) <= innerWidth - 2);
             const lines = rows.map((row, i) => {
               if (innerWidth === 0) return "";
               const icon = activityIcon(row, frame);
@@ -151,12 +155,13 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               const stats = spaces(inputWidth - visibleWidth(inputs[i])) + inputs[i] + " " + spaces(outputWidth - visibleWidth(outputs[i])) + outputs[i] + "   " + spaces(timeWidth - visibleWidth(times[i])) + times[i];
               const baseWidth = 2 + visibleWidth(role);
               if (baseWidth + 2 + visibleWidth(stats) > rowWidth) return gutter + glyph + clip(` ${role}`, Math.max(0, rowWidth - 1));
-              const available = rowWidth - baseWidth - 2 - visibleWidth(stats);
+              const model = showModels ? spaces(modelWidth - visibleWidth(models[i])) + models[i] + "  " : "";
+              const available = rowWidth - baseWidth - 2 - visibleWidth(stats) - visibleWidth(model);
               const roleGap = roleWidth - visibleWidth(role);
               const excerptRoom = available - roleGap - 2;
               const excerpt = excerptRoom > 0 ? clip(row.task, excerptRoom) : "";
               const middle = excerpt ? spaces(roleGap + 2) + color("dim", excerpt) : "";
-              return gutter + glyph + ` ${role}` + middle + spaces(rowWidth - baseWidth - visibleWidth(middle) - visibleWidth(stats)) + color("dim", stats);
+              return gutter + glyph + ` ${role}` + middle + spaces(rowWidth - baseWidth - visibleWidth(middle) - visibleWidth(model) - visibleWidth(stats)) + color("dim", model + stats);
             });
             const headers = inlineConfirm && visibleWidth(heading) + 2 + visibleWidth(hint) > innerWidth
               ? wrapTextWithAnsi(hint, Math.max(1, innerWidth)).map(line => clip(line, innerWidth))
@@ -245,15 +250,21 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               const notice = confirming ? "y confirm · n/Esc back" : shownIds.has(row.id) ? notices.get(row.id) : notices.get(row.id)?.replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, "worker");
               inspectionAnimating = row.status === "running" && width > 0;
               const stats = row.startedAt === undefined ? "" : ` · ${duration(row)} · ↑${count(row.input)} ↓${count(row.output)}`;
-              const header = clip(`${activityIcon(row, frame)} ${row.role} · ${row.status}${stats}`, width);
+              const failure = tools(row).some(tool => tool.state === "error") ? " · tool failed" : "";
+              const left = clean(`${activityIcon(row, frame)} ${row.role} · ${row.status}`) + failure;
+              const model = modelLabel(row);
+              const right = model && visibleWidth(left) + 2 + visibleWidth(model + stats) <= width ? model + stats : stats;
+              const header = visibleWidth(left + right) + 2 <= width ? left + spaces(width - visibleWidth(left + right)) + right : clip(left + stats, width);
               const detail = notice ?? (shownIds.has(row.id) ? `Worker ID: ${row.id}${row.dispatchId ? ` · Job ID: ${row.dispatchId}` : ""}` : "");
               const footer = `Esc main · ↑↓ scroll${tools(row).length ? " · Tab tool · Enter expand" : ""}${steer && row.status === "running" && row.steerReady ? " · s steer" : ""}${live(row) ? " · x cancel" : ""} · i IDs`;
               const color = (name: string, text: string) => theme?.fg ? theme.fg(name, text) : text;
-              const top = confirming ? clip("y confirm n/Esc back", width) : header;
-              const failure = tools(row).some(tool => tool.state === "error") ? " · tool failed" : "";
+              const top = confirming ? color("error", clip("y confirm n/Esc back" + failure, width)) :
+                right && visibleWidth(left + right) + 2 <= width
+                  ? color("accent", left) + spaces(width - visibleWidth(left + right)) + color("dim", right)
+                  : color("accent", header);
               const available = Math.max(0, tui.terminal.rows - 2);
               const extra = detail && tui.terminal.rows > 4 ? [color("dim", clip(detail, width))] : [];
-              return pad([color(confirming ? "error" : "accent", clip(top + failure, width)), ...extra, ...lines.slice(offset, offset + Math.max(0, available - extra.length)), color("dim", clip(confirming ? "y confirm n/Esc" : footer, width))].slice(0, Math.max(0, tui.terminal.rows)));
+              return pad([top, ...extra, ...lines.slice(offset, offset + Math.max(0, available - extra.length)), color("dim", clip(confirming ? "y confirm n/Esc" : footer, width))].slice(0, Math.max(0, tui.terminal.rows)));
             }
             const heading = confirming ? "y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
             const start = Math.max(0, Math.min(selected - height + 1, rows.length - height));
