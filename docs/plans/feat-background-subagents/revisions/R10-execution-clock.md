@@ -3,12 +3,12 @@ artifact: revision
 r: 10
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 37ff62a475de557f3042b5a53a2b8689aad8baf8
 ---
 
 # R10 — Exclude queue time from runtime
@@ -51,3 +51,8 @@ commit: null
 
 - **R10.1 — amend · P2.** Do not show advancing run time for queued workers. Start the runtime clock at admission, freeze on completion, and never count waiting time, including in history.
   - Superseded: none — adds to P2’s Done when.
+
+## Recorded
+
+- P2’s Done when adds: “Elapsed runtime starts at admission, excludes queuing, and stops on completion (R10).” No prior text was superseded.
+- The display clock excludes queue and Ask waiting; 36 focused tests passed.
