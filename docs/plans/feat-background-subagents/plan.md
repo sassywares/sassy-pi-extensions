@@ -158,4 +158,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R04](revisions/R04-compact-widget.md) | 2026-12-28 | amend | P2 | Simplify the default sub-agent monitor (A) | applied |
 | [R05](revisions/R05-inline-selection.md) | 2026-12-28 | gap | P2 | Navigate the existing widget directly | applied |
 | [R06](revisions/R06-readable-conversation.md) | 2026-12-28 | amend | P2 | Conversation-first inspection (A) | applied |
-| [R07](revisions/R07-inspection-padding.md) | 2026-12-28 | amend | P2 | Match inspection to Pi padding | open |
+| [R07](revisions/R07-inspection-padding.md) | 2026-12-28 | amend | P2 | Match inspection to Pi padding | applied |

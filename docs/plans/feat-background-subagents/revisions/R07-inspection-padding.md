@@ -3,12 +3,12 @@ artifact: revision
 r: 7
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: e3aa9fc8f34097ee973c766400a22d9762ab1fff
 ---
 
 # R07 — Match inspection to Pi padding
@@ -51,3 +51,8 @@ commit: null
 
 - **R07.1 — amend · P2.** Apply Pi’s configured content inset to inspection, including header, body, dividers, steering and controls.
   - Superseded: none — adds to P2’s Done when.
+
+## Recorded
+
+- Inspection shares Pi’s configured inset across its content and wraps within the available width. P2’s Done when records the inset requirement; no text was superseded.
+- 10 UI tests passed.
