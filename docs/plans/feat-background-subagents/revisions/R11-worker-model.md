@@ -3,12 +3,12 @@ artifact: revision
 r: 11
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 239bad405de216a885cd3e0f52176be61dcdbd6d
 ---
 
 # R11 — Show the effective model at right
@@ -64,3 +64,8 @@ commit: null
 > I like this, please note that the ellipsis of the task description against a subagent for some reason isn't the same color as the description itself, any specific reason why?
 >
 > then, the model names should be displayed in all lows, such as gpt-6.3-astra
+
+## Recorded
+
+- D15 adds the muted lowercase effective model ID to widget and inspection rows, omitting it first when narrow; no prior text was superseded.
+- The fixture readiness guard synchronizes steering; 34 focused tests passed.

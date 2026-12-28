@@ -164,4 +164,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R08](revisions/R08-steering-notice.md) | 2026-12-28 | amend | P4 | Remove duplicate worker wording | applied |
 | [R09](revisions/R09-activity-indicators.md) | 2026-12-28 | amend | P2 | Replace slow loading indicators | applied |
 | [R10](revisions/R10-execution-clock.md) | 2026-12-28 | amend | P2 | Exclude queue time from runtime | applied |
-| [R11](revisions/R11-worker-model.md) | 2026-12-28 | amend | P2 | Show the lowercase model ID at right | open |
+| [R11](revisions/R11-worker-model.md) | 2026-12-28 | amend | P2 | Show the lowercase model ID at right | applied |
