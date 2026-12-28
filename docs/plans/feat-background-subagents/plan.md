@@ -26,6 +26,7 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 - D8: Detaching and returning must be seamless. Keep the same worker identity, progress and context visible across transitions; never leave the user uncertain which conversation is active or how to return (user-directed).
 
 - D9: Use sketch A, a compact live list directly above the editor. Each row shows status, role, current activity, cumulative ↑ input and ↓ output tokens, then elapsed time. Use the existing usage counters and compact number formatting (`extensions/subagent/index.ts:119–142,542–543`). Include the running count and `↓ inspect · /agents` hint (user-directed over B and C).
+- D12 (R04): The approved compact sketch A supersedes D9’s “current activity” field with a short, dim, truncated original task excerpt. Use a `Sub-agents` heading, running count and `↓ inspect · /agents` hint. Each row shows a theme-accented status glyph, role, muted excerpt, then right-aligned cumulative ↑ input, ↓ output and elapsed time. Hide the excerpt first at narrow widths; omit IDs, repeated status labels and tools from the live widget.
 - D10: Use Ctrl+Shift+B for foreground handoff; never intercept plain Ctrl+B. The user's tmux prefix is Ctrl+B. Only a distinct modified key event is eligible, not a guessed Shift from a legacy control byte (user-directed; Pi 1.11 `docs/tmux.md:13–22`).
 
 - D11: From an empty editor ↓ selects the live list, ↑/↓ navigates, Enter opens the selected conversation, and Esc returns to main. `/agents` exposes running and finished workers. Preserve drafts and scroll positions, including when a worker finishes while being viewed. Viewing a worker does not re-block the main agent. Ctrl+Shift+B is handoff only, not a view toggle (user-approved navigation).
@@ -153,3 +154,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R01](revisions/R01-widget-padding.md) | 2026-12-28 | amend | P2 | Match Pi’s configured horizontal padding | applied |
 | [R02](revisions/R02-working-glyph.md) | 2026-12-28 | amend | P2 | Restore the native working glyph colour | applied |
 | [R03](revisions/R03-idle-spacing.md) | 2026-12-28 | amend | P2 | Preserve native idle spacing | applied |
+| [R04](revisions/R04-compact-widget.md) | 2026-12-28 | amend | P2 | Simplify the default sub-agent monitor (A) | open |

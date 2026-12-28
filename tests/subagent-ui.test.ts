@@ -131,6 +131,55 @@ test("widget follows the installed editor's live horizontal padding at both edge
   handlers.session_shutdown({}, ctx);
 });
 
+test("compact widget aligns usage, styles states, sanitizes excerpts and follows output padding", async () => {
+  const handlers: Record<string, Function> = {};
+  let widget: any, factory: any = () => ({ getText: () => "", getPaddingX: () => 4, handleInput() {} });
+  let outputPad: number | undefined = 0;
+  const now = Date.now();
+  const rows: AgentRow[] = [
+    { id: "secret-id", dispatchId: "secret-job", role: "worker", task: "first\x1b[31m task界", activity: "secret-tool", status: "running", input: 12400, output: 2100, startedAt: now - 84000, lines: [] },
+    { id: "other-id", role: "scout", task: "second task", activity: "hidden", status: "queued", input: 5, output: 12, startedAt: now - 4000, lines: [] },
+  ];
+  const ui = { getEditorComponent: () => factory, setEditorComponent: (f: any) => { factory = f; }, setWidget: (_key: string, value: any) => { widget = value; } };
+  const pi = { on(n: string, f: Function) { handlers[n] = f; }, registerCommand() {}, getSettings: () => ({ outputPad }) };
+  const theme = { fg: (name: string, text: string) => `\x1b[${name === "accent" ? 31 : name === "muted" ? 32 : 90}m${text}\x1b[0m` };
+  installAgentUI(pi as any, () => rows, () => {});
+  handlers.session_start({}, { mode: "tui", ui });
+  try {
+    factory({}, {}, {});
+    const render = (width: number) => widget({}, theme).render(width) as string[];
+    const lines = render(90);
+    expect(lines[0]).toContain("Sub-agents  1 running · 1 queued");
+    expect(lines[0]).toContain("↓ inspect · /agents");
+    expect(lines[1]).toMatch(/\x1b\[31m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\x1b\[0m/);
+    expect(lines[2]).toContain("\x1b[32m○\x1b[0m");
+    expect(lines[1]).toContain("\x1b[90mfirst");
+    expect(lines.join(" ")).not.toContain("secret-");
+    expect(lines[1]).not.toContain("\x1b[31m task");
+    const plain = lines.map(line => line.replace(/\x1b\[[0-9;]*m/g, ""));
+    const rightEdge = (line: string, field: string) => {
+      const start = line.indexOf(field);
+      expect(start).toBeGreaterThanOrEqual(0);
+      return visibleWidth(line.slice(0, start)) + visibleWidth(field);
+    };
+    expect(rightEdge(plain[1], "↑12.4k")).toBe(rightEdge(plain[2], "↑5"));
+    expect(rightEdge(plain[1], "↓2.1k")).toBe(rightEdge(plain[2], "↓12"));
+    expect(plain[1]).toMatch(/1m \d{2}s/);
+    expect(render(0)).toEqual(["", "", ""]);
+    for (const width of [0, 1, 8, 20, 35, 90]) expect(render(width).every(line => visibleWidth(line) <= width)).toBe(true);
+    expect(render(20).join(" ")).not.toContain("first");
+    outputPad = 1;
+    expect(render(90)[0].startsWith(" Sub-agents")).toBe(true);
+    outputPad = undefined;
+    expect(render(90)[0].startsWith(" Sub-agents")).toBe(true);
+    await Bun.sleep(550);
+    expect(render(90)[1]).toMatch(/\x1b\[31m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\x1b\[0m/);
+    rows[1].status = "completed";
+    await Bun.sleep(550);
+    expect(render(90)[0]).not.toContain("queued");
+  } finally { handlers.session_shutdown(); }
+});
+
 test("steering keeps worker drafts and failures isolated and queues only the selected worker", async () => {
   const handlers: Record<string, Function> = {};
   let command: any, component: any;

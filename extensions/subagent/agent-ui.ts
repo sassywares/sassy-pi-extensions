@@ -22,6 +22,11 @@ const summary = (row: AgentRow, frame: number, width: number) => {
   if (room && visibleWidth(clean(row.activity)) <= room) return `${prefix} · ${clean(row.activity)}${suffix}`;
   return clip(`${prefix}${suffix}`, width);
 };
+const duration = (row: AgentRow) => {
+  const seconds = Math.max(0, Math.floor(((row.endedAt ?? Date.now()) - row.startedAt) / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+};
+const spaces = (width: number) => " ".repeat(Math.max(0, width));
 const visualLines = (row: AgentRow, width: number) => row.lines.flatMap(line => line.split(/\r?\n/).flatMap(part => wrapTextWithAnsi(clean(part), Math.max(1, width))));
 
 export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel: (id: string) => void, steer?: (id: string, message: string) => Promise<string>): void {
@@ -62,13 +67,44 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       const rows = list().filter(live);
       if (rows.length) {
         widgetPresent = true;
-        ctx.ui.setWidget("subagent-monitor", (tui) => ({
+        ctx.ui.setWidget("subagent-monitor", (_tui, theme) => ({
           render(width) {
-            const configured = installedEditor?.getPaddingX?.() ?? 0;
+            const settings = pi.getSettings?.();
+            const configured = settings ? (settings.outputPad === 0 ? 0 : 1) : installedEditor?.getPaddingX?.() ?? 0;
             const padding = Math.min(Number.isFinite(configured) ? Math.max(0, Math.floor(configured)) : 0, Math.max(0, Math.floor((width - 1) / 2)));
             const innerWidth = Math.max(0, width - 2 * padding);
-            const inset = " ".repeat(padding);
-            return [clip(`Agents: ${rows.filter(row => row.status === "running").length} running · ${rows.filter(row => row.status === "queued").length} queued · ↓ inspect · /agents`, innerWidth), ...rows.map(row => summary(row, frame, innerWidth))].map(line => inset + line + inset);
+            const inset = spaces(padding);
+            const color = (name: "accent" | "muted" | "dim", text: string) => theme?.fg ? theme.fg(name, text) : text;
+            const running = rows.filter(row => row.status === "running").length;
+            const queued = rows.length - running;
+            const heading = `Sub-agents  ${running} running${queued ? ` · ${queued} queued` : ""}`;
+            const hint = "↓ inspect · /agents";
+            const header = visibleWidth(heading) + 2 + visibleWidth(hint) <= innerWidth
+              ? heading + spaces(innerWidth - visibleWidth(heading) - visibleWidth(hint)) + color("dim", hint)
+              : clip(heading, innerWidth);
+            const inputs = rows.map(row => `↑${count(row.input)}`);
+            const outputs = rows.map(row => `↓${count(row.output)}`);
+            const times = rows.map(duration);
+            const inputWidth = Math.max(...inputs.map(visibleWidth));
+            const outputWidth = Math.max(...outputs.map(visibleWidth));
+            const timeWidth = Math.max(...times.map(visibleWidth));
+            const roleWidth = Math.max(...rows.map(row => visibleWidth(clean(row.role))));
+            const lines = rows.map((row, i) => {
+              if (innerWidth === 0) return "";
+              const icon = row.status === "queued" ? "○" : ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][frame % 10];
+              const glyph = color(row.status === "queued" ? "muted" : "accent", icon);
+              const role = clean(row.role);
+              const stats = spaces(inputWidth - visibleWidth(inputs[i])) + inputs[i] + " " + spaces(outputWidth - visibleWidth(outputs[i])) + outputs[i] + "   " + spaces(timeWidth - visibleWidth(times[i])) + times[i];
+              const baseWidth = 2 + visibleWidth(role);
+              if (baseWidth + 2 + visibleWidth(stats) > innerWidth) return glyph + clip(` ${role}`, Math.max(0, innerWidth - 1));
+              const available = innerWidth - baseWidth - 2 - visibleWidth(stats);
+              const roleGap = roleWidth - visibleWidth(role);
+              const excerptRoom = available - roleGap - 2;
+              const excerpt = excerptRoom > 0 ? clip(row.task, excerptRoom) : "";
+              const middle = excerpt ? spaces(roleGap + 2) + color("dim", excerpt) : "";
+              return glyph + ` ${role}` + middle + spaces(innerWidth - baseWidth - visibleWidth(middle) - visibleWidth(stats)) + color("dim", stats);
+            });
+            return [header, ...lines].map(line => inset + line + inset);
           },
           invalidate() {},
         }));
