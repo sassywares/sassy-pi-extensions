@@ -109,7 +109,7 @@ Runs after the first assistant turn that contains text. It builds a small transc
 
 `/handoff <goal>` generates a focused prompt for a new session, lets you edit it, then opens that session with the prompt seeded in the editor.
 
-The extension uses the current session's model and the current conversation only. The new session cannot see the old one.
+The extension uses the current session's model and the current conversation only. The new session cannot see the old one. For a plan and phase, the generation instructions preserve single-phase versus remaining-work intent, ask for clarification when ambiguous, and condition any skill suggestion on its availability in the target session. A single-phase `sassy-work` suggestion uses `mode:phase phase:<n>`; without the skill, the prompt should give a standalone plan-and-phase instruction. Review the generated prompt before submitting it; model output is not guaranteed.
 
 ### Subagent
 
@@ -276,7 +276,7 @@ Manual checks after a change:
 - `web_fetch` on a normal page, and on `http://localhost:3000` (must be rejected).
 - `/title`, `/title <text>`, and automatic naming with `PI_AUTO_TITLE` unset.
 - `PI_AUTO_TITLE=0` starts a session without a generated title.
-- `/handoff <goal>` opens an editable prompt.
+- `/handoff <goal>` opens an editable prompt without submitting it. Check single-phase, remaining-work and ambiguous plan goals, including a target without `sassy-work`.
 - `subagent` with a single agent and a chain using `{previous}`. Check user and project lookup in a disposable fixture; check inherited, pinned, and profiled definitions separately.
 - With two running workers, open each conversation, use `s` and Enter to steer only the selected worker; verify Esc cancels, Ask refuses steering, and queued and finished workers reject it. Confirm acknowledgement does not guarantee action.
 - Start a long background worker, chat and interrupt an unrelated response, then verify its outcome arrives once. Check shared concurrency and queueing, inline and print results, and session-switch cancellation. Transfer an explicit foreground run with Ctrl+Shift+B where the terminal distinguishes it, and separately with `/background`; verify the same worker completes once, including when the caller is interrupted after transfer. Enter Ask while work runs: verify the warning, blocked launches, paused queue and continuing worker; return to Work to resume.

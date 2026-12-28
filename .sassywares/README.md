@@ -6,22 +6,37 @@ Project config and tooling for the Sassy Skills suite. Written by `sassy-setup`.
 
 Installed from upstream with the open `skills` CLI, in one of two scopes:
 
-- **Project** — vendored into `.agents/skills/` and pinned in `skills-lock.json`,
-  both committed, so every clone runs the same skills. `.claude/skills` is a link
-  created at install time and is not committed.
-- **User** — `~/.agents/skills/` (plus `~/.claude/skills/` links), for one person
-  across every project on their machine. Nothing is committed here.
+- **Project** — installed into `.agents/skills/` and pinned in `skills-lock.json`;
+  commit these for a shared project installation.
+- **User** — `~/.agents/skills/`, for one person across projects; nothing is
+  committed here. Harness-specific links may be created when applicable.
 
 ```bash
-npx skills add sassywares/sassy-skills      # project install (-g for user scope)
-npx skills update -p -y                      # pull the latest (-g -y for user scope)
-npx skills experimental_install              # restore exactly what the project lock pins
+npx skills add sassywares/sassy-skills -p
+npx skills add sassywares/sassy-skills -g
+npx skills check -p --source sassywares/sassy-skills
+npx skills check -g --source sassywares/sassy-skills
+npx skills update -p --source sassywares/sassy-skills
+npx skills update -g --source sassywares/sassy-skills
+npx skills remove sassywares/sassy-skills -p
+npx skills remove sassywares/sassy-skills -g
 ```
 
-Refreshing the suite is your decision — nothing here updates itself. With both
-scopes installed, Claude Code runs the user-scope copy.
+Choose the project (`-p`) or user (`-g`) commands deliberately. Check is
+read-only; updates and removal change the selected installation. Refreshing the
+suite is your decision — nothing here updates itself. Harness-specific links,
+including `.claude/skills/` where applicable, depend on the selected agents and
+installation. Reload your harness after changes (`/reload` in pi, a new session
+in Claude Code).
 
-`.agents/skills/` is read by pi and Cursor; Claude Code reads `.claude/skills/` only, which is why those links exist. After any change, reload your harness (`/reload` in pi, a new session in Claude Code).
+To restore a project from its lock, first inspect and preserve **all** affected
+local edits and unrelated installed content: this command operates on the whole
+project lock and can replace installed files, even when the fetched content
+matches the lock. A frozen lock also rejects fetched-content mismatches.
+
+```bash
+npx skills install --frozen-lockfile
+```
 
 ## Agents
 
@@ -35,7 +50,7 @@ and legacy links are left in place.
 
 ## Missing skills
 
-If a skill tells you another skill is missing, run `npx skills add sassywares/sassy-skills` (add `-g` for user scope, or run `npx skills experimental_install` to restore exactly what the project lock pins) and restart.
+If a skill tells you another skill is missing, choose the explicit project or user `add` command above and reload the harness. For a project lock restore, heed the whole-project preservation warning above first.
 
 ## Config
 
@@ -45,7 +60,7 @@ If a skill tells you another skill is missing, run `npx skills add sassywares/sa
 .agents/skills/sassy-setup/scripts/detect.sh --root . --check   # ~/.agents/skills/... for user scope
 ```
 
-Or ask for `mode:check` on the setup skill, which runs the same check and reports it. Neither moves the pin: `npx skills check` is an alias of `update`.
+The detector is offline and read-only. Setup `mode:check` runs it and separately inspects native roles without wiring them; under its setup commit gate, it may commit existing eligible setup-owned changes with approval. Neither moves the pin. Both explicitly scoped CLI checks above look for upstream updates without installing them; only `-p` compares installed project files with `skills-lock.json`, while `-g` is not a local edit check.
 
 ## Workspace scripts
 
