@@ -3,12 +3,12 @@ artifact: revision
 r: 14
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P3]
-commit: null
+commit: b7a00eea1c500253b36eaa3853d89f04d190e7f3
 ---
 
 # R14 — Compact foreground notification
@@ -28,3 +28,9 @@ commit: null
 
 - **R14-Q1 — Notification layout and key label.** Recommend a single line with foreground status, role, lowercase model if known, and a keycap plus action. Alternate: two lines. The request mentions both capital V and capital B; the current binding is `Key.ctrlShift("b")`. Recommend displaying `Ctrl+B` (capital B), with no keybinding change.
   - Answer: “A, with the ctrl+B part aligned to the right” — confirmed. Left: `Foreground sub-agent · reviewer · gpt-6.3-astra` with real role and lowercase model when known; right: `[Ctrl+B] Send to background`. Use Pi padding, theme and a highlighted keycap. No IDs, prompt, slash commands or explanatory copy. Only the label changes, not the binding.
+
+## Recorded
+
+- D17 records the approved foreground notice, implemented in the native tool renderer; the physical binding is unchanged.
+- 24 dispatch tests passed.
+- No supersession.

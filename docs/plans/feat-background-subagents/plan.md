@@ -169,4 +169,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R11](revisions/R11-worker-model.md) | 2026-12-28 | amend | P2 | Show the lowercase model ID at right | applied |
 | [R12](revisions/R12-inspection-spacing.md) | 2026-12-28 | gap | P2 | Separate the header, task and controls | applied |
 | [R13](revisions/R13-excerpt-ellipsis.md) | 2026-12-28 | gap | P2 | Match the task ellipsis colour | applied |
-| [R14](revisions/R14-foreground-notice.md) | 2026-12-28 | amend | P3 | Compact foreground notification with right-aligned action | open |
+| [R14](revisions/R14-foreground-notice.md) | 2026-12-28 | amend | P3 | Compact foreground notification with right-aligned action | applied |
