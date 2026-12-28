@@ -57,14 +57,14 @@ git clone https://github.com/sassywares/sassy-pi-extensions.git
 pi install ./sassy-pi-extensions
 ```
 
-To use the bundled Sassy roles, follow [Sassy Skills installation](https://github.com/sassywares/sassy-skills#installation), then ask Sassy Setup to inspect and wire any missing native definitions. Installing the skills delivers the role assets; it does not register them with Pi. Setup previews additions and never replaces a same-named definition. Existing users of the separate `sassy-agents` distribution can keep their current definitions, profiles, and links while evaluating the bundle. Don't install a second copy over them or mix the old roster's grounding paths with the bundled workflow.
+To use the bundled Sassy roles, follow [Sassy Skills installation](https://github.com/sassywares/sassy-skills#installation), then reload Pi (`/reload`) if needed for skill discovery. Installing the skills delivers the role assets; it does not register them with Pi. In an already configured project, Sassy Setup defaults to a check that inspects roles but never wires them. For additions, use `/skill:sassy-setup mode:init`: Setup previews changes and wires only approved, genuinely missing definitions, never replacing existing or custom roles. Existing users of the separate `sassy-agents` distribution can keep their current definitions, profiles, and links while evaluating the bundle. Don't install a second copy over them or mix the old roster's grounding paths with the bundled workflow.
 
 Reload pi (`/reload`) and confirm:
 
 - `web_search` and `web_fetch` are available to the model.
 - The session gets a title after the first assistant turn, and `/title` is registered.
 - `/handoff` is registered.
-- The `subagent` tool resolves the intended definition from the scope you wired. A project-only role is not visible in the default user scope.
+- Check which definition the `subagent` tool resolves from the scope you wired; discovery alone does not confirm the intended role. A project-only role is not visible in the default user scope.
 
 To try the package without changing settings:
 
@@ -120,6 +120,8 @@ The `subagent` tool spawns a separate `pi` process per invocation, so each task 
 - **chain** — `{ chain: [{ agent, task }, …] }`, with `{previous}` replaced by the prior result
 
 Agent definitions are Markdown files under Pi's user agent directory (normally `~/.pi/agent/agents/`) and the nearest project `.pi/agents/`. The tool defaults to `agentScope: "user"`; request `"project"` for project-only discovery or `"both"` to include both. In `both`, a matching project definition takes precedence. That is tool behavior, not permission for Sassy Setup to shadow an existing role; the skills require the intended canonical definition.
+
+When a requested role resolves to a project definition, the tool asks for confirmation only if project confirmation is enabled (the default), the session has a UI, and the project is not trusted. This prompt is not a guarantee of child-process trust or of resolving the intended role; check both separately.
 
 An agent with a `model` pin uses that pin; an unpinned agent with no `profiles:` list inherits the dispatcher's current model and thinking level. The bundled Sassy roles do not declare profiles. An agent you already use may declare `profiles:` instead of a pin. Each profile is a named choice of model and optional thinking level.
 
@@ -287,7 +289,7 @@ The workflow skips publishing if the tag's version is already on npm. A new trus
 
 ## Model profiles
 
-Profiles are optional and declared by an agent, not supplied by the extension or the Sassy Skills bundle. The `deepseek` default is a **profile name**. It affects model selection only when the definition offers profiles; it does not select a provider for unpinned bundled roles. A missing named profile is an error, not a fallback. A native `model` pin and a `profiles:` list are mutually exclusive. There is no provider-specific release or branch.
+Profiles are optional and declared by an agent, not supplied by the extension or the Sassy Skills bundle. The `deepseek` default is a **profile name**. It affects model selection only when the definition offers profiles; it does not select a provider for unpinned bundled roles. A missing named profile is an error, not a fallback. A native `model` pin and a `profiles:` list are mutually exclusive. There is no current supported provider-specific release or branch. The historical npm `anthropic` dist-tag remains published but is not a supported or current install path.
 
 Prereleases still get their own channel: the workflow derives the npm dist-tag from the version, so `0.4.0-beta.1` publishes under `beta` and never becomes `latest`.
 
