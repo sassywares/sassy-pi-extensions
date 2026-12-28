@@ -478,6 +478,7 @@ async function runSingleAgent(
 		if (signal?.aborted) throw new Error("Subagent was aborted");
 
 		const exitCode = await scheduler.whenResumed(signal!, () => new Promise<number>((resolve) => {
+			if (row) row.startedAt = Date.now();
 			const invocation = getPiInvocation(args);
 			const proc = spawn(invocation.command, invocation.args, {
 				cwd: cwd ?? defaultCwd,
@@ -1011,7 +1012,7 @@ export default function (pi: ExtensionAPI) {
 					return { agent, agentSource: agents.find(a => a.name === agent)?.source ?? "unknown", task, step, exitCode: 1, messages: [], stderr: String(error), status: row.status, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 } } as SingleResult;
 				} finally {
 					row.activity = row.status;
-					row.endedAt = Date.now();
+					if (row.startedAt !== undefined) row.endedAt = Date.now();
 					if (scheduler === owner) activity();
 				}
 			};

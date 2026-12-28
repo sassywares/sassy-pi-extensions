@@ -6,17 +6,17 @@ import { conversationEntries, conversationLines } from "./conversation.js";
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 const clip = (value: string, width: number) => truncateToWidth(clean(value), Math.max(0, width));
 const count = (n: number) => n < 1000 ? String(n) : n < 1_000_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
-const elapsed = (row: AgentRow) => `${Math.max(0, Math.floor(((row.endedAt ?? Date.now()) - row.startedAt) / 1000))}s`;
+const elapsed = (row: AgentRow) => row.startedAt === undefined ? "" : `${Math.max(0, Math.floor(((row.endedAt ?? Date.now()) - row.startedAt) / 1000))}s`;
 const label = (row: AgentRow) => `${row.role} #${row.id.slice(0, 8)}${row.dispatchId ? ` job:${row.dispatchId.slice(0, 8)}` : ""}`;
 const activityIcon = (row: AgentRow, frame: number) => row.status === "queued" ? "○" : row.status === "running" ? ["◜", "◝", "◞", "◟"][frame % 4] : "●";
 const summary = (row: AgentRow, frame: number, width: number, color: (name: string, text: string) => string) => {
   const icon = activityIcon(row, frame);
   let prefix = `${icon} ${row.status} ${label(row)} · ${row.task}`;
-  let suffix = ` · ↑${count(row.input)} ↓${count(row.output)} · ${elapsed(row)}`;
+  let suffix = row.startedAt === undefined ? "" : ` · ↑${count(row.input)} ↓${count(row.output)} · ${elapsed(row)}`;
   let used = visibleWidth(clean(prefix + suffix));
   if (used > width) {
     prefix = `${icon} ${row.status.slice(0, 3)} #${row.id.slice(0, 8)}`;
-    suffix = ` ↑${count(row.input)} ↓${count(row.output)} ${elapsed(row)}`;
+    suffix = row.startedAt === undefined ? "" : ` ↑${count(row.input)} ↓${count(row.output)} ${elapsed(row)}`;
     used = visibleWidth(clean(prefix + suffix));
   }
   if (used > width) { prefix = icon; used = visibleWidth(clean(prefix + suffix)); }
@@ -25,6 +25,7 @@ const summary = (row: AgentRow, frame: number, width: number, color: (name: stri
   return text ? color(row.status === "running" ? "accent" : "muted", text.slice(0, 1)) + text.slice(1) : text;
 };
 const duration = (row: AgentRow) => {
+  if (row.startedAt === undefined) return "";
   const seconds = Math.max(0, Math.floor(((row.endedAt ?? Date.now()) - row.startedAt) / 1000));
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 };
@@ -132,8 +133,8 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const header = visibleWidth(heading) + 2 + visibleWidth(hint) <= innerWidth
               ? heading + spaces(innerWidth - visibleWidth(heading) - visibleWidth(hint)) + color("dim", hint)
               : clip(heading, innerWidth);
-            const inputs = rows.map(row => `↑${count(row.input)}`);
-            const outputs = rows.map(row => `↓${count(row.output)}`);
+            const inputs = rows.map(row => row.startedAt === undefined ? "" : `↑${count(row.input)}`);
+            const outputs = rows.map(row => row.startedAt === undefined ? "" : `↓${count(row.output)}`);
             const times = rows.map(duration);
             const inputWidth = Math.max(...inputs.map(visibleWidth));
             const outputWidth = Math.max(...outputs.map(visibleWidth));
@@ -243,7 +244,8 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               if (queuedVersion !== undefined && (row.status !== "running" || (row.userMessages ?? 0) !== queuedVersion)) { notices.delete(row.id); queuedAt.delete(row.id); }
               const notice = confirming ? "y confirm · n/Esc back" : shownIds.has(row.id) ? notices.get(row.id) : notices.get(row.id)?.replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, "worker");
               inspectionAnimating = row.status === "running" && width > 0;
-              const header = clip(`${activityIcon(row, frame)} ${row.role} · ${row.status} · ${duration(row)} · ↑${count(row.input)} ↓${count(row.output)}`, width);
+              const stats = row.startedAt === undefined ? "" : ` · ${duration(row)} · ↑${count(row.input)} ↓${count(row.output)}`;
+              const header = clip(`${activityIcon(row, frame)} ${row.role} · ${row.status}${stats}`, width);
               const detail = notice ?? (shownIds.has(row.id) ? `Worker ID: ${row.id}${row.dispatchId ? ` · Job ID: ${row.dispatchId}` : ""}` : "");
               const footer = `Esc main · ↑↓ scroll${tools(row).length ? " · Tab tool · Enter expand" : ""}${steer && row.status === "running" && row.steerReady ? " · s steer" : ""}${live(row) ? " · x cancel" : ""} · i IDs`;
               const color = (name: string, text: string) => theme?.fg ? theme.fg(name, text) : text;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 export type TranscriptEntry = { kind: 'assistant'; text: string } | { kind: 'tool'; id: string; name: string; summary: string; output: string; state: 'running' | 'success' | 'error' };
-export type AgentRow = { id: string; dispatchId?: string; role: string; task: string; activity: string; steerReady?: boolean; userMessages?: number; status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timeout'; input: number; output: number; startedAt: number; endedAt?: number; lines: string[]; entries?: TranscriptEntry[] };
+export type AgentRow = { id: string; dispatchId?: string; role: string; task: string; activity: string; steerReady?: boolean; userMessages?: number; status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timeout'; input: number; output: number; startedAt?: number; endedAt?: number; lines: string[]; entries?: TranscriptEntry[] };
 
 function resultText(value: any): string {
 	if (typeof value === 'string') return value;
@@ -57,7 +57,7 @@ export class AgentHistory {
 	private rows = new Map<string, { row: AgentRow; controller: AbortController }>();
 
 	create(role: string, task: string, dispatchId?: string) {
-		const row: AgentRow = { id: randomUUID(), dispatchId, role, task, activity: "Queued", status: "queued", input: 0, output: 0, startedAt: Date.now(), lines: [`Task: ${task}`], entries: [] };
+		const row: AgentRow = { id: randomUUID(), dispatchId, role, task, activity: "Queued", status: "queued", input: 0, output: 0, lines: [`Task: ${task}`], entries: [] };
 		const controller = new AbortController();
 		this.rows.set(row.id, { row, controller });
 		return { row, controller };

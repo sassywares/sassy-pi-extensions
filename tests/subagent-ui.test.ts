@@ -179,7 +179,7 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
   const now = Date.now();
   const rows: AgentRow[] = [
     { id: "secret-id", dispatchId: "secret-job", role: "worker", task: "first\x1b[31m task界", activity: "secret-tool", status: "running", input: 12400, output: 2100, startedAt: now - 84000, lines: [] },
-    { id: "other-id", role: "scout", task: "second task", activity: "hidden", status: "queued", input: 5, output: 12, startedAt: now - 4000, lines: [] },
+    { id: "other-id", role: "scout", task: "second task", activity: "hidden", status: "queued", input: 0, output: 0, lines: [] },
   ];
   const ui = { getEditorComponent: () => factory, setEditorComponent: (f: any) => { factory = f; }, setWidget: (_key: string, value: any) => { widget = value; } };
   const pi = { on(n: string, f: Function) { handlers[n] = f; }, registerCommand() {}, getSettings: () => ({ outputPad }) };
@@ -204,8 +204,16 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
       expect(start).toBeGreaterThanOrEqual(0);
       return visibleWidth(line.slice(0, start)) + visibleWidth(field);
     };
-    expect(rightEdge(plain[1], "↑12.4k")).toBe(rightEdge(plain[2], "↑5"));
-    expect(rightEdge(plain[1], "↓2.1k")).toBe(rightEdge(plain[2], "↓12"));
+    expect(plain[2]).not.toMatch(/[↑↓]|\d+s/);
+    expect(render(90)[2]).toBe(lines[2]);
+    rows[1].status = "running";
+    rows[1].startedAt = Date.now() - 4000;
+    const started = render(90).map(line => line.replace(/\x1b\[[0-9;]*m/g, ""));
+    expect(rightEdge(started[1], "↑12.4k")).toBe(rightEdge(started[2], "↑0"));
+    expect(started[2]).toContain("4s");
+    rows[1].endedAt = rows[1].startedAt + 5000;
+    expect(render(90)[2]).toContain("5s");
+    rows[1].status = "queued";
     expect(plain[1]).toMatch(/1m \d{2}s/);
     expect(render(0)).toEqual(["", "", ""]);
     for (const width of [0, 1, 8, 20, 35, 90]) expect(render(width).every(line => visibleWidth(line) <= width)).toBe(true);
