@@ -3,12 +3,12 @@ artifact: revision
 r: 2
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: c413e091d8c5530a581d0147fe653dcdbbcb0d9e
 ---
 
 # R02 — Restore the native working glyph colour
@@ -43,3 +43,9 @@ commit: null
 
 - **R02.1 — amend · P2.** Keep the main working glyph in Pi’s native animated colour, not grey.
   - Superseded: none — appends to P2’s Done when.
+
+## Recorded what changed
+
+- Restored Pi's native embedded working status on the fallback editor.
+- Five UI tests passed.
+- No supersession.
