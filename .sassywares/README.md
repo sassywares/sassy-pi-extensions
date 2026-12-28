@@ -14,7 +14,8 @@ Installed from upstream with the open `skills` CLI, in one of two scopes:
 ```bash
 npx skills add sassywares/sassy-skills -p
 npx skills add sassywares/sassy-skills -g
-npx skills check --source sassywares/sassy-skills
+npx skills check -p --source sassywares/sassy-skills
+npx skills check -g --source sassywares/sassy-skills
 npx skills update -p --source sassywares/sassy-skills
 npx skills update -g --source sassywares/sassy-skills
 npx skills remove sassywares/sassy-skills -p
@@ -34,7 +35,7 @@ project lock and can replace installed files, even when the fetched content
 matches the lock. A frozen lock also rejects fetched-content mismatches.
 
 ```bash
-npx skills experimental_install --frozen-lockfile
+npx skills install --frozen-lockfile
 ```
 
 ## Agents
@@ -59,7 +60,7 @@ If a skill tells you another skill is missing, choose the explicit project or us
 .agents/skills/sassy-setup/scripts/detect.sh --root . --check   # ~/.agents/skills/... for user scope
 ```
 
-Or ask for `mode:check` on the setup skill, which runs the same check and reports it. Neither moves the pin; `npx skills check --source sassywares/sassy-skills` separately checks for updates without installing them.
+The detector is offline and read-only. Setup `mode:check` runs it and separately inspects native roles without wiring them; under its setup commit gate, it may commit existing eligible setup-owned changes with approval. Neither moves the pin. The explicitly scoped CLI checks above separately check upstream and local changes without installing them.
 
 ## Workspace scripts
 
