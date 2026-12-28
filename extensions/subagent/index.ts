@@ -15,7 +15,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { JobScheduler } from "./jobs.ts";
-import { AgentHistory, isLiveAgent, type AgentRow } from "./history.ts";
+import { AgentHistory, isLiveAgent, transcriptStream, type AgentRow } from "./history.ts";
 import { installAgentUI } from "./agent-ui.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -492,7 +492,8 @@ async function runSingleAgent(
 			let idleTimer: ReturnType<typeof setTimeout> | undefined;
 			let toolTimer: ReturnType<typeof setTimeout> | undefined;
 			let toolsInFlight: ReadonlySet<string> = new Set();
-			let streamingIndex = -1;
+
+			const recordTranscript = transcriptStream(row);
 			let rpcSettled = false;
 			let promptAccepted = false;
 			let sessionEnded = false;
@@ -614,19 +615,11 @@ async function runSingleAgent(
 					if (event.aborted) { currentResult.stopReason = "aborted"; currentResult.errorMessage = "Worker session was aborted."; }
 					finishRpc();
 				}
-				if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
-					const delta = event.assistantMessageEvent.delta;
-					if (typeof delta === "string") {
-						if (streamingIndex < 0) streamingIndex = row.lines.push("") - 1;
-						row.lines[streamingIndex] += delta;
-					}
-				}
+				recordTranscript(event);
 				if (event.type === "tool_execution_start") {
 					row.activity = `Tool: ${event.toolName ?? "running"}`;
-					row.lines.push(`Tool: ${event.toolName ?? "unknown"} ${JSON.stringify(event.args ?? {})}`);
 				} else if (event.type === "tool_execution_end") {
 					row.activity = "Thinking";
-					if (event.result) row.lines.push(`Tool result: ${JSON.stringify(event.result)}`);
 				}
 				const nextInFlight = nextToolsInFlight(toolsInFlight, event);
 				if (nextInFlight !== toolsInFlight) {
@@ -643,10 +636,6 @@ async function runSingleAgent(
 					if (msg.role === "assistant") {
 						currentResult.usage.turns++;
 						row.activity = "Thinking";
-						for (const part of msg.content) {
-							if (part.type === "text" && (streamingIndex < 0 || !row.lines[streamingIndex])) row.lines.push(part.text);
-						}
-						streamingIndex = -1;
 						const usage = msg.usage;
 						if (usage) {
 							currentResult.usage.input += usage.input || 0;
@@ -671,7 +660,6 @@ async function runSingleAgent(
 
 				if (event.type === "tool_result_end" && event.message) {
 					currentResult.messages.push(event.message as Message);
-					row.lines.push(`Tool result: ${JSON.stringify(event.message.content ?? event.message)}`);
 					const toolDuration = (event.message as Message & { durationMs?: number }).durationMs;
 					if (typeof toolDuration === "number") toolMs += toolDuration;
 					emitUpdate();
@@ -1014,11 +1002,11 @@ export default function (pi: ExtensionAPI) {
 					const result = await promise;
 					if (row.status !== "timeout") row.status = isFailedResult(result) ? "failed" : "completed";
 					result.status = row.status;
-					if (isFailedResult(result)) row.lines.push(getResultOutput(result));
+					if (isFailedResult(result)) { const text = getResultOutput(result); if (text) row.entries?.push({ kind: 'assistant', text: text.slice(0, 16384) }); }
 					return result;
 				} catch (error) {
 					row.status = childSignal.aborted || owner.isClosed ? "cancelled" : "failed";
-					row.lines.push(String(error));
+					row.entries?.push({ kind: 'assistant', text: String(error) });
 					return { agent, agentSource: agents.find(a => a.name === agent)?.source ?? "unknown", task, step, exitCode: 1, messages: [], stderr: String(error), status: row.status, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 } } as SingleResult;
 				} finally {
 					row.activity = row.status;

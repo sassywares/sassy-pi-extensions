@@ -33,7 +33,7 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
   editor.handleInput("\x1b[B"); editor.handleInput("\x1b[B"); editor.handleInput("x");
   editor.handleInput("y");
   expect(cancelled).toEqual(["b"]);
-  editor.handleInput("\r"); expect(component.render(80).join(" ")).toContain("worker #b · running · Esc main");
+  editor.handleInput("\r"); expect(component.render(80).join(" ")).toContain("worker · running");
   expect(widget).toBeUndefined();
   expect(component.render(80).join(" ")).toContain("response-b");
   rows[2].status = "completed"; expect(component.render(80).join(" ")).toContain("completed");
@@ -47,7 +47,7 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
   const history = command.handler("", ctx); component.render(80);
   component.handleInput("\x1b[B"); component.handleInput("\x1b[B"); component.handleInput("\r");
   expect(component.render(80).join(" ")).toContain("line-4");
-  component.handleInput("\x1b"); await history;
+  component.handleInput("\x1b"); component.handleInput("\x1b"); await history;
   rows[1].status = "completed";
   const pending = command.handler("", ctx); expect(component.render(80).join(" ")).toContain("worker #old"); finish(); await pending;
   handlers.session_shutdown({}, ctx);
@@ -74,7 +74,7 @@ test("inline selection and confirmation never retarget on completion", async () 
   editor.handleInput("\x1b[B"); editor.handleInput("x"); editor.handleInput("y");
   expect(cancelled).toEqual(["b"]);
   editor.handleInput("\r");
-  expect(component.render(80).join(" ")).toContain("worker #b · running");
+  expect(component.render(80).join(" ")).toContain("worker · running");
   expect(widget).toBeUndefined();
   component.handleInput("\x1b"); await Promise.resolve();
   rows[0].status = "running";
@@ -236,14 +236,14 @@ test("steering keeps worker drafts and failures isolated and queues only the sel
   component.render(80); component.handleInput("\r"); component.render(80);
   component.handleInput("\x1b[A"); component.handleInput("\x1b[A");
   const before = component.render(80).join(" ");
-  component.handleInput("s"); expect(component.render(80).join(" ")).toContain("Steer worker #a");
+  component.handleInput("s"); expect(component.render(80).join(" ")).toContain("Steer worker");
   component.handleInput("hello"); component.handleInput("\x1b[D"); component.handleInput("!"); component.handleInput("\r");
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(calls).toEqual([["a", "hell!o"]]);
   expect(component.render(80).join(" ")).toContain("Could not queue: Ask blocked");
   component.handleInput("\x1b"); await view;
   view = command.handler("", ctx); component.render(80); component.handleInput("\x1b[B"); component.handleInput("\r"); component.handleInput("s");
-  expect(component.render(80).join(" ")).toContain("Steer worker #b");
+  expect(component.render(80).join(" ")).toContain("Steer worker");
   component.handleInput("other"); component.handleInput("\x1b"); await view;
   view = command.handler("", ctx); component.render(80); component.handleInput("\r");
   expect(component.render(80).join(" ")).toContain("a-line-6");
@@ -254,7 +254,7 @@ test("steering keeps worker drafts and failures isolated and queues only the sel
   expect(component.render(100).join(" ")).toContain("accepted");
   rows[0].status = "completed";
   expect(component.render(100).join(" ")).toContain("a-line-6");
-  component.handleInput("\x1b"); await view;
+  component.handleInput("\x1b"); component.handleInput("\x1b"); await view;
   handlers.session_shutdown({}, ctx);
 });
 
@@ -278,6 +278,28 @@ test("wraps visual lines, remembers scroll after reopening, and accepts optional
   component.handleInput("\x1b"); await Promise.resolve();
   const pending = command.handler("", ctx); component.render(10); component.handleInput("\r");
   expect(component.render(10).join("")).toContain("abcdefghij");
-  component.handleInput("\x1b"); await pending;
+  component.handleInput("\x1b"); component.handleInput("\x1b"); await pending;
+  handlers.session_shutdown({}, ctx);
+});
+
+test("structured conversations hide IDs, expand tools, and show errors", async () => {
+  const handlers: Record<string, Function> = {};
+  let command: any, component: any;
+  const row = { id: "private-worker", dispatchId: "private-job", role: "worker", task: "task", activity: "", status: "running", input: 0, output: 0, startedAt: Date.now(), lines: [], entries: [
+    { kind: "tool", id: "one", name: "read", summary: "file", output: "hidden result", state: "success" },
+    { kind: "tool", id: "two", name: "bash", summary: "failed", output: "visible failure", state: "error" },
+  ] } as AgentRow;
+  const tui = { terminal: { rows: 20 }, requestRender() {} };
+  const ui = { getEditorComponent: () => undefined, setEditorComponent() {}, setWidget() {}, custom: (f: Function) => new Promise(resolve => { component = f(tui, {}, {}, resolve); }) };
+  const ctx = { mode: "tui", ui };
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; } } as any, () => [row], () => {});
+  handlers.session_start({}, ctx);
+  const pending = command.handler("", ctx);
+  component.render(80); component.handleInput("\r");
+  let text = component.render(80).join(" ");
+  expect(text).not.toContain("private-worker"); expect(text).toContain("hidden result"); expect(text).toContain("visible failure");
+  component.handleInput("\r"); expect(component.render(80).join(" ")).toContain("hidden result");
+  component.handleInput("i"); expect(component.render(80).join(" ")).toContain("private-worker");
+  component.handleInput("\x1b"); component.handleInput("\x1b"); await pending;
   handlers.session_shutdown({}, ctx);
 });

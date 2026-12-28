@@ -1,6 +1,7 @@
 import { CustomEditor, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Input, matchesKey, truncateToWidth, wrapTextWithAnsi, visibleWidth } from "@earendil-works/pi-tui";
 import { isLiveAgent as live, type AgentRow } from "./history.js";
+import { conversationEntries, conversationLines } from "./conversation.js";
 
 const clean = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 const clip = (value: string, width: number) => truncateToWidth(clean(value), Math.max(0, width));
@@ -27,7 +28,6 @@ const duration = (row: AgentRow) => {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 };
 const spaces = (width: number) => " ".repeat(Math.max(0, width));
-const visualLines = (row: AgentRow, width: number) => row.lines.flatMap(line => line.split(/\r?\n/).flatMap(part => wrapTextWithAnsi(clean(part), Math.max(1, width))));
 
 export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel: (id: string) => void, steer?: (id: string, message: string) => Promise<string>): void {
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -37,6 +37,9 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
   const drafts = new Map<string, string>();
   const notices = new Map<string, string>();
   const sending = new Set<string>();
+  const selectedTools = new Map<string, number>();
+  const expandedTools = new Map<string, Set<string>>();
+  const shownIds = new Set<string>();
   let session = 0;
   let refreshView: (() => void) | undefined;
   let refreshWidget: (() => void) | undefined;
@@ -46,7 +49,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
   pi.on("session_start", (_event, ctx) => {
     session++;
     inlineId = undefined; inlineConfirm = undefined;
-    offsets.clear(); drafts.clear(); notices.clear(); sending.clear();
+    offsets.clear(); drafts.clear(); notices.clear(); sending.clear(); selectedTools.clear(); expandedTools.clear(); shownIds.clear();
     if (ctx.mode !== "tui") return;
     const prior = ctx.ui.getEditorComponent();
     let installedEditor: { getPaddingX?: () => number } | undefined;
@@ -115,7 +118,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const running = rows.filter(row => row.status === "running").length;
             const queued = rows.length - running;
             const heading = `Sub-agents  ${running} running${queued ? ` · ${queued} queued` : ""}`;
-            const hint = inlineConfirm ? "Cancel this agent? y confirm · n/Esc back" : inlineId ? "↑↓ select · Enter open · x cancel · Esc back" : "↓ inspect · /agents";
+            const hint = inlineConfirm ? "y confirm · n/Esc back" : inlineId ? "↑↓ select · Enter open · x cancel · Esc back" : "↓ inspect · /agents";
             const header = visibleWidth(heading) + 2 + visibleWidth(hint) <= innerWidth
               ? heading + spaces(innerWidth - visibleWidth(heading) - visibleWidth(hint)) + color("dim", hint)
               : clip(heading, innerWidth);
@@ -185,9 +188,12 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     let confirming: string | undefined;
     let composer: Input | undefined;
     try {
-      await ctx.ui.custom<void>((tui, _theme, _keys, done) => {
+      await ctx.ui.custom<void>((tui, theme, _keys, done) => {
         refreshView = () => tui.requestRender();
         let viewWidth = 80;
+        const bodyHeight = () => Math.max(1, tui.terminal.rows - 2);
+        const tools = (row: AgentRow) => (conversationEntries(row) ?? []).filter(entry => entry.kind === "tool");
+        const linesFor = (row: AgentRow, offsets?: Map<string, number>) => conversationLines(row, viewWidth, selectedTools.get(row.id) ?? 0, expandedTools.get(row.id) ?? new Set(), theme, offsets);
         return {
           invalidate() {},
           dispose() { refreshView = undefined; },
@@ -205,15 +211,23 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             if (conversation) {
               const row = allRows.find(item => item.id === conversation);
               if (!row) return [clip("Agent no longer available · Esc main", width)];
-              if (composer) { const notice = notices.get(row.id); return [clip(`Steer ${label(row)} · Enter queue · Esc main`, width), ...composer.render(width), ...(notice ? [clip(notice, width)] : [])]; }
-              const lines = visualLines(row, width);
-              const max = Math.max(0, lines.length - height);
+              if (composer) { const notice = notices.get(row.id); return [clip(`Steer ${row.role} · Enter queue · Esc main`, width), ...composer.render(width), ...(notice ? [clip(notice, width)] : [])].slice(0, Math.max(0, tui.terminal.rows)); }
+              const lines = linesFor(row);
+              const max = Math.max(0, lines.length - bodyHeight());
               const offset = Math.min(offsets.get(row.id) ?? max, max);
               if (offsets.has(row.id)) offsets.set(row.id, offset);
-              const notice = notices.get(row.id);
-              return [clip(`${label(row)} · ${row.status} · Esc main · ↑↓ scroll${steer && row.status === "running" && row.steerReady ? " · s steer" : ""} · ${row.task}`, width), clip(`Worker ID: ${row.id}`, width), ...(notice ? [clip(notice, width)] : []), ...lines.slice(offset, offset + height)];
+              const notice = confirming ? "y confirm · n/Esc back" : shownIds.has(row.id) ? notices.get(row.id) : notices.get(row.id)?.replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, "worker");
+              const header = clip(`${row.role} · ${row.status} · ${duration(row)} · ↑${count(row.input)} ↓${count(row.output)}`, width);
+              const detail = notice ?? (shownIds.has(row.id) ? `Worker ID: ${row.id}${row.dispatchId ? ` · Job ID: ${row.dispatchId}` : ""}` : "");
+              const footer = `Esc main · ↑↓ scroll${tools(row).length ? " · Tab tool · Enter expand" : ""}${steer && row.status === "running" && row.steerReady ? " · s steer" : ""}${live(row) ? " · x cancel" : ""} · i IDs`;
+              const color = (name: string, text: string) => theme?.fg ? theme.fg(name, text) : text;
+              const top = confirming ? clip("y confirm n/Esc back", width) : header;
+              const failure = tools(row).some(tool => tool.state === "error") ? " · tool failed" : "";
+              const available = Math.max(0, tui.terminal.rows - 2);
+              const extra = detail && tui.terminal.rows > 4 ? [color("dim", clip(detail, width))] : [];
+              return [color(confirming ? "error" : "accent", clip(top + failure, width)), ...extra, ...lines.slice(offset, offset + Math.max(0, available - extra.length)), color("dim", clip(confirming ? "y confirm n/Esc" : footer, width))].slice(0, Math.max(0, tui.terminal.rows));
             }
-            const heading = confirming ? "Cancel this agent? y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
+            const heading = confirming ? "y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
             const start = Math.max(0, Math.min(selected - height + 1, rows.length - height));
             return [clip(heading, width), ...(rows.length ? rows.slice(start, start + height).map((row, i) => clip(`${start + i === selected ? ">" : " "} ${summary(row, frame, Math.max(0, width - 2))}`, width)) : [clip("No agents in this session", width)])];
           },
@@ -232,13 +246,33 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               if (safeValue !== input.getValue()) input.setValue(safeValue);
               drafts.set(conversation, safeValue);
             } else if (confirming) {
-              if (data === "y" || data === "Y") { const row = rows.find(item => item.id === confirming); if (row && live(row)) cancel(row.id); confirming = undefined; }
+              if ((data === "y" || data === "Y") && viewWidth >= 1 && tui.terminal.rows >= 1) { const row = rows.find(item => item.id === confirming); if (row && live(row)) cancel(row.id); confirming = undefined; }
               else if (data === "n" || matchesKey(data, "escape")) confirming = undefined;
             } else if (matchesKey(data, "escape")) {
               done();
             } else if (conversation) {
               const row = allRows.find(item => item.id === conversation);
-              if (row && data === "s" && steer && row.status === "running" && row.steerReady) {
+              if (row && data === "i") {
+                if (shownIds.has(row.id)) shownIds.delete(row.id); else shownIds.add(row.id);
+              } else if (row && data === "x" && live(row)) confirming = row.id;
+              else if (row && matchesKey(data, "tab") && tools(row).length) {
+                selectedTools.set(row.id, ((selectedTools.get(row.id) ?? 0) + 1) % tools(row).length);
+                const positions = new Map<string, number>();
+                linesFor(row, positions);
+                const index = positions.get(tools(row)[selectedTools.get(row.id) ?? 0].id) ?? -1;
+                if (index >= 0) offsets.set(row.id, Math.max(0, index - Math.floor(bodyHeight() / 2)));
+              } else if (row && matchesKey(data, "enter") && tools(row).length) {
+                const tool = tools(row)[selectedTools.get(row.id) ?? 0];
+                if (tool?.kind === "tool") {
+                  const expanded = expandedTools.get(row.id) ?? new Set<string>();
+                  if (expanded.has(tool.id)) expanded.delete(tool.id); else expanded.add(tool.id);
+                  expandedTools.set(row.id, expanded);
+                  const positions = new Map<string, number>();
+                  linesFor(row, positions);
+                  const index = positions.get(tool.id);
+                  if (index !== undefined) offsets.set(row.id, Math.max(0, index - Math.floor(bodyHeight() / 2)));
+                }
+              } else if (row && data === "s" && steer && row.status === "running" && row.steerReady) {
                 const id = row.id;
                 const input = new Input();
                 input.focused = true;
@@ -262,8 +296,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
                 };
                 composer = input;
               } else if (row && (matchesKey(data, "up") || matchesKey(data, "down"))) {
-                const height = Math.max(1, tui.terminal.rows - 4);
-                const max = Math.max(0, visualLines(row, viewWidth).length - height);
+                const max = Math.max(0, linesFor(row).length - bodyHeight());
                 const next = Math.max(0, Math.min(max, (offsets.get(row.id) ?? max) + (matchesKey(data, "up") ? -1 : 1)));
                 if (next === max) offsets.delete(row.id); else offsets.set(row.id, next);
               }
