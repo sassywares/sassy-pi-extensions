@@ -138,7 +138,7 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 - Support steering through the main agent and directly in the selected worker conversation. Use Pi's bidirectional RPC for steering. Distinguish queued input from an instruction already acted upon, and handle missing or finished targets clearly.
 - Reject steering in Ask mode at every entry point. Test targeting and delivery at a tool boundary, regression-test profile and watchdog behavior, and document steering limits.
 
-**Done when:** The addressed worker follows the new instruction after its current tool finishes, without a restart or any instruction leaking to a sibling.
+**Done when:** The addressed worker follows the new instruction after its current tool finishes, without a restart or any instruction leaking to a sibling. The in-view acknowledgement omits duplicate worker labels and IDs, makes the tool boundary clear and does not equate queuing with execution (R08).
 
 #### QA — P4 (Manual)
 
@@ -159,3 +159,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R05](revisions/R05-inline-selection.md) | 2026-12-28 | gap | P2 | Navigate the existing widget directly | applied |
 | [R06](revisions/R06-readable-conversation.md) | 2026-12-28 | amend | P2 | Conversation-first inspection (A) | applied |
 | [R07](revisions/R07-inspection-padding.md) | 2026-12-28 | amend | P2 | Match inspection to Pi padding | applied |
+| [R08](revisions/R08-steering-notice.md) | 2026-12-28 | amend | P4 | Remove duplicate worker wording | open |

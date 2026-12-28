@@ -36,6 +36,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
   const offsets = new Map<string, number>();
   const drafts = new Map<string, string>();
   const notices = new Map<string, string>();
+  const queuedAt = new Map<string, number>();
   const sending = new Set<string>();
   const selectedTools = new Map<string, number>();
   const expandedTools = new Map<string, Set<string>>();
@@ -55,7 +56,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
   pi.on("session_start", (_event, ctx) => {
     session++;
     inlineId = undefined; inlineConfirm = undefined;
-    offsets.clear(); drafts.clear(); notices.clear(); sending.clear(); selectedTools.clear(); expandedTools.clear(); shownIds.clear();
+    offsets.clear(); drafts.clear(); notices.clear(); queuedAt.clear(); sending.clear(); selectedTools.clear(); expandedTools.clear(); shownIds.clear();
     if (ctx.mode !== "tui") return;
     const prior = ctx.ui.getEditorComponent();
     installedEditor = undefined;
@@ -224,6 +225,8 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               const max = Math.max(0, lines.length - bodyHeight());
               const offset = Math.min(offsets.get(row.id) ?? max, max);
               if (offsets.has(row.id)) offsets.set(row.id, offset);
+              const queuedVersion = queuedAt.get(row.id);
+              if (queuedVersion !== undefined && (row.status !== "running" || (row.userMessages ?? 0) !== queuedVersion)) { notices.delete(row.id); queuedAt.delete(row.id); }
               const notice = confirming ? "y confirm · n/Esc back" : shownIds.has(row.id) ? notices.get(row.id) : notices.get(row.id)?.replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, "worker");
               const header = clip(`${row.role} · ${row.status} · ${duration(row)} · ↑${count(row.input)} ↓${count(row.output)}`, width);
               const detail = notice ?? (shownIds.has(row.id) ? `Worker ID: ${row.id}${row.dispatchId ? ` · Job ID: ${row.dispatchId}` : ""}` : "");
@@ -290,12 +293,19 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
                   if (sending.has(id)) return;
                   if (!message.trim()) { notices.set(id, "Enter a message to queue."); return; }
                   sending.add(id);
+                  queuedAt.delete(id);
                   notices.set(id, "Queueing…");
                   const currentSession = session;
+                  const userMessages = row.userMessages ?? 0;
                   void Promise.resolve().then(() => steer(id, message)).then(result => {
                     if (session !== currentSession) return;
                     if (drafts.get(id) === message) drafts.delete(id);
-                    notices.set(id, result);
+                    if (result.includes("steering queued;")) {
+                      if (row.status === "running" && (row.userMessages ?? 0) === userMessages) {
+                        notices.set(id, "Steering queued · after current tool calls");
+                        queuedAt.set(id, userMessages);
+                      } else notices.delete(id);
+                    } else notices.set(id, result.replace(/^Worker [^:]+: /, ""));
                     if (composer === input) { input.setValue(""); composer = undefined; }
                   }, error => {
                     if (session !== currentSession) return;

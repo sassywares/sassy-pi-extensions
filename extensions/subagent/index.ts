@@ -616,6 +616,7 @@ async function runSingleAgent(
 					finishRpc();
 				}
 				recordTranscript(event);
+				if (event.type === "message_start" && event.message?.role === "user") row.userMessages = (row.userMessages ?? 0) + 1;
 				if (event.type === "tool_execution_start") {
 					row.activity = `Tool: ${event.toolName ?? "running"}`;
 				} else if (event.type === "tool_execution_end") {

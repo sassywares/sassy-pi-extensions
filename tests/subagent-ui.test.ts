@@ -230,7 +230,7 @@ test("steering keeps worker drafts and failures isolated and queues only the sel
   const tui = { terminal: { rows: 8 }, requestRender() {} };
   const ui = { getEditorComponent: () => undefined, setEditorComponent() {}, setWidget() {}, custom: (f: Function) => new Promise(resolve => { component = f(tui, {}, {}, resolve); }) };
   const ctx = { mode: "tui", ui };
-  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; } } as any, () => rows, () => {}, async (id, message) => { calls.push([id, message]); if (blocked) throw new Error("Ask blocked"); return "accepted"; });
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; } } as any, () => rows, () => {}, async (id, message) => { calls.push([id, message]); if (blocked) throw new Error("Ask blocked"); return `Worker ${id}: steering queued; it has not necessarily been acted upon.`; });
   handlers.session_start({}, ctx);
   let view = command.handler("", ctx);
   component.render(80); component.handleInput("\r"); component.render(80);
@@ -251,8 +251,16 @@ test("steering keeps worker drafts and failures isolated and queues only the sel
   component.handleInput("s"); blocked = false; component.handleInput("\r");
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(calls[1]).toEqual(["a", "hell!o"]);
-  expect(component.render(100).join(" ")).toContain("accepted");
+  expect(component.render(100).join(" ")).toContain("Steering queued · after current tool calls");
+  component.handleInput("i");
+  expect(component.render(100).join(" ")).toContain("Steering queued · after current tool calls");
+  rows[0].userMessages = 1;
+  expect(component.render(100).join(" ")).not.toContain("Steering queued");
+  component.handleInput("s"); component.handleInput("again"); component.handleInput("\r");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(component.render(100).join(" ")).toContain("Steering queued");
   rows[0].status = "completed";
+  expect(component.render(100).join(" ")).not.toContain("Steering queued");
   expect(component.render(100).join(" ")).toContain("a-line-6");
   component.handleInput("\x1b"); component.handleInput("\x1b"); await view;
   handlers.session_shutdown({}, ctx);
