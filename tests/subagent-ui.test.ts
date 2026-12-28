@@ -157,7 +157,7 @@ test("widget follows the installed editor's live horizontal padding at both edge
   installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand() {} } as any, () => [row], () => {});
   handlers.session_start({}, ctx);
   const editor = factory({}, {}, {});
-  const component = widget({});
+  const component = widget({ requestRender() {} });
   for (const [width, configured] of [[40, 2], [40, 5], [5, 5], [1, 5], [40, 0]]) {
     padding = configured;
     const inset = Math.min(configured, Math.floor((width - 1) / 2));
@@ -188,11 +188,12 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
   handlers.session_start({}, { mode: "tui", ui });
   try {
     factory({}, {}, {});
-    const render = (width: number) => widget({}, theme).render(width) as string[];
+    const tui = { requestRender() {} };
+    const render = (width: number) => widget(tui, theme).render(width) as string[];
     const lines = render(90);
     expect(lines[0]).toContain("Sub-agents  1 running · 1 queued");
     expect(lines[0]).toContain("↓ inspect · /agents");
-    expect(lines[1]).toMatch(/\x1b\[31m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\x1b\[0m/);
+    expect(lines[1]).toMatch(/\x1b\[31m[◜◝◞◟]\x1b\[0m/);
     expect(lines[2]).toContain("\x1b[32m○\x1b[0m");
     expect(lines[1]).toContain("\x1b[90mfirst");
     expect(lines.join(" ")).not.toContain("secret-");
@@ -214,11 +215,56 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
     outputPad = undefined;
     expect(render(90)[0].startsWith(" Sub-agents")).toBe(true);
     await Bun.sleep(550);
-    expect(render(90)[1]).toMatch(/\x1b\[31m[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\x1b\[0m/);
+    expect(render(90)[1]).toMatch(/\x1b\[31m[◜◝◞◟]\x1b\[0m/);
     rows[1].status = "completed";
     await Bun.sleep(550);
     expect(render(90)[0]).not.toContain("queued");
   } finally { handlers.session_shutdown(); }
+});
+
+test("activity animation repaints visible widget and running tool conversation only", async () => {
+  const originalSetInterval = globalThis.setInterval, originalClearInterval = globalThis.clearInterval;
+  const intervals = new Map<number, () => void>();
+  let nextId = 0;
+  globalThis.setInterval = ((callback: () => void, delay: number) => { const id = ++nextId; intervals.set(id, callback); delays.set(id, delay); return id; }) as typeof setInterval;
+  globalThis.clearInterval = ((id: number) => { intervals.delete(id); }) as typeof clearInterval;
+  const delays = new Map<number, number>();
+  const handlers: Record<string, Function> = {};
+  let command: any, widget: any, component: any, requests = 0;
+  const row = { id: "a", role: "worker", task: "task", activity: "", status: "running", input: 0, output: 0, startedAt: Date.now(), lines: [], entries: [{ kind: "tool", id: "tool", name: "read", summary: "file", state: "running" }] } as AgentRow;
+  const tui = { terminal: { rows: 20 }, requestRender() { requests++; } };
+  const ui = { getEditorComponent: () => undefined, setEditorComponent() {}, setWidget(_key: string, value: any) { widget = value; }, custom: (f: Function) => new Promise(resolve => { component = f(tui, {}, {}, resolve); }) };
+  const ctx = { mode: "tui", ui };
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; } } as any, () => [row], () => {});
+  try {
+    handlers.session_start({}, ctx);
+    const tick = () => { for (const [id, callback] of intervals) if (delays.get(id) === 100) callback(); };
+    const arc = (lines: string[]) => lines.join(" ").match(/[◜◝◞◟]/)?.[0];
+    const widgetComponent = widget(tui, {});
+    const before = arc(widgetComponent.render(80));
+    expect(before).toBeDefined();
+    tick(); expect(requests).toBe(1);
+    expect(arc(widgetComponent.render(80))).not.toBe(before);
+    const pending = command.handler("", ctx);
+    component.render(80); component.handleInput("\r");
+    const conversation = component.render(80);
+    expect(conversation.join(" ")).toContain("read · file · running");
+    const selectedArc = arc(conversation);
+    expect(selectedArc).toBeDefined();
+    const count = requests; tick(); expect(requests).toBe(count + 1);
+    expect(arc(component.render(80))).not.toBe(selectedArc);
+    row.status = "completed"; component.render(80);
+    const idle = requests; tick(); expect(requests).toBe(idle);
+    row.status = "running"; component.render(80);
+    component.handleInput("\x1b"); component.handleInput("\x1b"); await pending;
+    const gone = requests; tick(); expect(requests).toBe(gone);
+    handlers.session_shutdown({}, ctx);
+    const stopped = requests; tick(); expect(requests).toBe(stopped);
+    expect(intervals.size).toBe(0);
+  } finally {
+    handlers.session_shutdown({}, ctx);
+    globalThis.setInterval = originalSetInterval; globalThis.clearInterval = originalClearInterval;
+  }
 });
 
 test("steering keeps worker drafts and failures isolated and queues only the selected worker", async () => {
