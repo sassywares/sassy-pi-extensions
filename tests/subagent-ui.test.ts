@@ -193,7 +193,7 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
     const lines = render(90);
     expect(lines[0]).toContain("Sub-agents • 1 running · 1 queued");
     expect(lines[0]).toContain("↓ inspect · /agents");
-    expect(lines[1]).toMatch(/\x1b\[31m[◜◝◞◟]\x1b\[0m/);
+    expect(lines[1]).toMatch(/\x1b\[31m●\x1b\[0m/);
     expect(lines[2]).toContain("\x1b[32m○\x1b[0m");
     expect(lines[1]).toContain("\x1b[90mfirst");
     rows[0].task = "界界 a long task that must be clipped in the compact widget";
@@ -241,52 +241,46 @@ test("compact widget aligns usage, styles states, sanitizes excerpts and follows
     outputPad = undefined;
     expect(render(90)[0].startsWith(" Sub-agents")).toBe(true);
     await Bun.sleep(550);
-    expect(render(90)[1]).toMatch(/\x1b\[31m[◜◝◞◟]\x1b\[0m/);
+    expect(render(90)[1]).toMatch(/\x1b\[31m●\x1b\[0m/);
     rows[1].status = "completed";
     await Bun.sleep(550);
     expect(render(90)[0]).not.toContain("queued");
   } finally { handlers.session_shutdown(); }
 });
 
-test("activity animation repaints visible widget and running tool conversation only", async () => {
+test("static status dots retain periodic updates and teardown", async () => {
   const originalSetInterval = globalThis.setInterval, originalClearInterval = globalThis.clearInterval;
-  const intervals = new Map<number, () => void>();
+  const intervals = new Map<number, { callback: () => void; delay: number }>();
   let nextId = 0;
-  globalThis.setInterval = ((callback: () => void, delay: number) => { const id = ++nextId; intervals.set(id, callback); delays.set(id, delay); return id; }) as typeof setInterval;
+  globalThis.setInterval = ((callback: () => void, delay: number) => { const id = ++nextId; intervals.set(id, { callback, delay }); return id; }) as typeof setInterval;
   globalThis.clearInterval = ((id: number) => { intervals.delete(id); }) as typeof clearInterval;
-  const delays = new Map<number, number>();
   const handlers: Record<string, Function> = {};
   let command: any, widget: any, component: any, requests = 0;
-  const row = { id: "a", role: "worker", task: "task", activity: "", status: "running", input: 0, output: 0, startedAt: Date.now(), lines: [], entries: [{ kind: "tool", id: "tool", name: "read", summary: "file", state: "running" }] } as AgentRow;
+  const row = { id: "a", role: "worker", task: "task", activity: "", status: "running", input: 0, output: 0, startedAt: Date.now() - 2000, lines: [] } as AgentRow;
   const tui = { terminal: { rows: 20 }, requestRender() { requests++; } };
-  const ui = { getEditorComponent: () => undefined, setEditorComponent() {}, setWidget(_key: string, value: any) { widget = value; }, custom: (f: Function) => new Promise(resolve => { component = f(tui, {}, {}, resolve); }) };
+  const theme = { fg: (name: string, text: string) => `<${name}>${text}</${name}>` };
+  const ui = { getEditorComponent: () => undefined, setEditorComponent() {}, setWidget(_key: string, value: any) { widget = value; }, custom: (f: Function) => new Promise(resolve => { component = f(tui, theme, {}, resolve); }) };
   const ctx = { mode: "tui", ui };
   installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand(_n: string, c: any) { command = c; } } as any, () => [row], () => {});
   try {
     handlers.session_start({}, ctx);
-    const tick = () => { for (const [id, callback] of intervals) if (delays.get(id) === 100) callback(); };
-    const arc = (lines: string[]) => lines.join(" ").match(/[◜◝◞◟]/)?.[0];
-    const widgetComponent = widget(tui, {});
-    const before = arc(widgetComponent.render(80));
-    expect(before).toBeDefined();
-    tick(); expect(requests).toBe(1);
-    expect(arc(widgetComponent.render(80))).not.toBe(before);
+    expect([...intervals.values()].map(item => item.delay)).toEqual([500]);
+    const tick = () => [...intervals.values()].forEach(item => item.callback());
+    expect(widget(tui, theme).render(80).join(" ")).toContain("<accent>●</accent>");
+    row.input = 42; row.startedAt = Date.now() - 5000; tick();
+    const updated = widget(tui, theme).render(80).join(" ");
+    expect(updated).toContain("<accent>●</accent>"); expect(updated).toContain("↑42"); expect(updated).toContain("5s");
     const pending = command.handler("", ctx);
-    component.render(80); component.handleInput("\r");
-    const conversation = component.render(80);
-    expect(conversation.join(" ")).toContain("read · file · running");
-    const selectedArc = arc(conversation);
-    expect(selectedArc).toBeDefined();
-    const count = requests; tick(); expect(requests).toBe(count + 1);
-    expect(arc(component.render(80))).not.toBe(selectedArc);
-    row.status = "completed"; component.render(80);
-    const idle = requests; tick(); expect(requests).toBe(idle);
-    row.status = "running"; component.render(80);
+    expect(component.render(80).join(" ")).toContain("<accent>●</accent>");
+    component.handleInput("\r");
+    expect(component.render(80).join(" ")).toContain("<accent>● worker · running</accent>");
+    const before = requests; row.output = 12; tick(); expect(requests).toBeGreaterThan(before);
+    expect(component.render(80).join(" ")).toContain("↓12");
+    row.status = "queued";
+    expect(component.render(80).join(" ")).toContain("<muted>○ worker · queued</muted>");
     component.handleInput("\x1b"); component.handleInput("\x1b"); await pending;
-    const gone = requests; tick(); expect(requests).toBe(gone);
-    handlers.session_shutdown({}, ctx);
-    const stopped = requests; tick(); expect(requests).toBe(stopped);
-    expect(intervals.size).toBe(0);
+    expect(widget(tui, theme).render(80).join(" ")).toContain("<muted>○</muted>");
+    handlers.session_shutdown({}, ctx); expect(intervals.size).toBe(0); expect(widget).toBeUndefined();
   } finally {
     handlers.session_shutdown({}, ctx);
     globalThis.setInterval = originalSetInterval; globalThis.clearInterval = originalClearInterval;

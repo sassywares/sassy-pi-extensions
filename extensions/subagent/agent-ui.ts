@@ -9,9 +9,9 @@ const modelLabel = (row: AgentRow) => clean(row.model ?? "").trim().toLowerCase(
 const count = (n: number) => n < 1000 ? String(n) : n < 1_000_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
 const elapsed = (row: AgentRow) => row.startedAt === undefined ? "" : `${Math.max(0, Math.floor(((row.endedAt ?? Date.now()) - row.startedAt) / 1000))}s`;
 const label = (row: AgentRow) => `${row.role} #${row.id.slice(0, 8)}${row.dispatchId ? ` job:${row.dispatchId.slice(0, 8)}` : ""}`;
-const activityIcon = (row: AgentRow, frame: number) => row.status === "queued" ? "○" : row.status === "running" ? ["◜", "◝", "◞", "◟"][frame % 4] : "●";
-const summary = (row: AgentRow, frame: number, width: number, color: (name: string, text: string) => string) => {
-  const icon = activityIcon(row, frame);
+const activityIcon = (row: AgentRow) => row.status === "queued" ? "○" : "●";
+const summary = (row: AgentRow, width: number, color: (name: string, text: string) => string) => {
+  const icon = activityIcon(row);
   let prefix = `${icon} ${row.status} ${label(row)} · ${row.task}`;
   let suffix = row.startedAt === undefined ? "" : ` · ↑${count(row.input)} ↓${count(row.output)} · ${elapsed(row)}`;
   let used = visibleWidth(clean(prefix + suffix));
@@ -34,10 +34,7 @@ const spaces = (width: number) => " ".repeat(Math.max(0, width));
 
 export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel: (id: string) => void, steer?: (id: string, message: string) => Promise<string>): void {
   let timer: ReturnType<typeof setInterval> | undefined;
-  let animationTimer: ReturnType<typeof setInterval> | undefined;
-  let frame = 0;
   let open = false;
-  let inspectionAnimating = false;
   const offsets = new Map<string, number>();
   const drafts = new Map<string, string>();
   const notices = new Map<string, string>();
@@ -112,7 +109,6 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     };
     ctx.ui.setEditorComponent(factory);
     let widgetPresent = false;
-    let renderWidget: (() => void) | undefined;
     const refresh = () => {
       const rows = list().filter(live);
       if (inlineConfirm && !rows.some(row => row.id === inlineConfirm)) inlineConfirm = undefined;
@@ -120,7 +116,6 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       if (rows.length && !open) {
         widgetPresent = true;
         ctx.ui.setWidget("subagent-monitor", (tui, theme) => {
-          renderWidget = () => tui.requestRender();
           return ({
           render(width) {
             const padding = paddingFor(width);
@@ -146,7 +141,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const showModels = modelWidth > 0 && rows.every((row, i) => 2 + roleWidth + 4 + modelWidth + 2 + visibleWidth(spaces(inputWidth - visibleWidth(inputs[i])) + inputs[i] + " " + spaces(outputWidth - visibleWidth(outputs[i])) + outputs[i] + "   " + spaces(timeWidth - visibleWidth(times[i])) + times[i]) <= innerWidth - 2);
             const lines = rows.map((row, i) => {
               if (innerWidth === 0) return "";
-              const icon = activityIcon(row, frame);
+              const icon = activityIcon(row);
               const gutter = innerWidth >= 2 ? color(row.id === inlineId ? "accent" : "dim", row.id === inlineId ? "❯ " : "  ") : "";
               const rowWidth = innerWidth - visibleWidth(gutter);
               if (!rowWidth) return gutter;
@@ -173,22 +168,14 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       } else if (widgetPresent) {
         ctx.ui.setWidget("subagent-monitor", undefined);
         widgetPresent = false;
-        renderWidget = undefined;
       }
       refreshView?.();
     };
     refreshWidget = refresh;
     refresh();
     timer = setInterval(refresh, 500);
-    animationTimer = setInterval(() => {
-      if (!list().some(row => row.status === "running") || (open ? !inspectionAnimating : !widgetPresent || !renderWidget)) return;
-      frame++;
-      if (open) refreshView?.(); else renderWidget?.();
-    }, 100);
     cleanup = () => {
       if (timer) clearInterval(timer);
-      if (animationTimer) clearInterval(animationTimer);
-      animationTimer = undefined;
       timer = undefined;
       if (widgetPresent) ctx.ui.setWidget("subagent-monitor", undefined);
       widgetPresent = false;
@@ -233,7 +220,6 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const pad = (lines: string[]) => lines.map(line => inset + line + inset);
             const allRows = list();
             const rows = allRows;
-            inspectionAnimating = false;
             if (selectedId) {
               const index = rows.findIndex(row => row.id === selectedId);
               if (index >= 0) selected = index;
@@ -252,20 +238,20 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
               const queuedVersion = queuedAt.get(row.id);
               if (queuedVersion !== undefined && (row.status !== "running" || (row.userMessages ?? 0) !== queuedVersion)) { notices.delete(row.id); queuedAt.delete(row.id); }
               const notice = confirming ? "y confirm · n/Esc back" : shownIds.has(row.id) ? notices.get(row.id) : notices.get(row.id)?.replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, "worker");
-              inspectionAnimating = row.status === "running" && width > 0;
               const stats = row.startedAt === undefined ? "" : ` · ${duration(row)} · ↑${count(row.input)} ↓${count(row.output)}`;
               const failure = tools(row).some(tool => tool.state === "error") ? " · tool failed" : "";
-              const left = clean(`${activityIcon(row, frame)} ${row.role} · ${row.status}`) + failure;
+              const left = clean(`${activityIcon(row)} ${row.role} · ${row.status}`) + failure;
               const model = modelLabel(row);
               const right = model && visibleWidth(left) + 2 + visibleWidth(model + stats) <= width ? model + stats : stats;
               const header = visibleWidth(left + right) + 2 <= width ? left + spaces(width - visibleWidth(left + right)) + right : clip(left + stats, width);
               const detail = notice ?? (shownIds.has(row.id) ? `Worker ID: ${row.id}${row.dispatchId ? ` · Job ID: ${row.dispatchId}` : ""}` : "");
               const footer = `Esc main · ↑↓ scroll${tools(row).length ? " · Tab tool · Enter expand" : ""}${steer && row.status === "running" && row.steerReady ? " · s steer" : ""}${live(row) ? " · x cancel" : ""} · i IDs`;
               const color = (name: string, text: string) => theme?.fg ? theme.fg(name, text) : text;
+              const headerColor = row.status === "running" ? "accent" : "muted";
               const top = confirming ? color("error", clip("y confirm n/Esc back" + failure, width)) :
                 right && visibleWidth(left + right) + 2 <= width
-                  ? color("accent", left) + spaces(width - visibleWidth(left + right)) + color("dim", right)
-                  : color("accent", header);
+                  ? color(headerColor, left) + spaces(width - visibleWidth(left + right)) + color("dim", right)
+                  : color(headerColor, header);
               const spacious = tui.terminal.rows >= 9;
               const rule = color("dim", "─".repeat(width));
               const extra = detail && tui.terminal.rows >= 5 ? [color("dim", clip(detail, width))] : [];
@@ -274,9 +260,8 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             const heading = confirming ? "y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
             const start = Math.max(0, Math.min(selected - height + 1, rows.length - height));
             const visibleRows = rows.slice(start, start + height);
-            inspectionAnimating = width > 2 && visibleRows.some(row => row.status === "running");
             const color = (name: string, text: string) => theme?.fg ? theme.fg(name, text) : text;
-            return pad([clip(heading, width), ...(rows.length ? visibleRows.map((row, i) => `${start + i === selected ? ">" : " "} ${summary(row, frame, Math.max(0, width - 2), color)}`) : [clip("No agents in this session", width)])]);
+            return pad([clip(heading, width), ...(rows.length ? visibleRows.map((row, i) => `${start + i === selected ? ">" : " "} ${summary(row, Math.max(0, width - 2), color)}`) : [clip("No agents in this session", width)])]);
           },
           handleInput(data: string) {
             const allRows = list();
