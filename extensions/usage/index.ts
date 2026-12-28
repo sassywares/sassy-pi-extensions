@@ -1,13 +1,14 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createUsageAcquisition, type UsageAccount } from "./acquisition.ts";
 import { contextUsage } from "./context.ts";
-import { allowanceData, createUsageFooter } from "./footer.ts";
+import { allowanceData, createUsageFooter, pinkshiftRoute } from "./footer.ts";
 import { parseAnthropicHeaders, parseCodexHeaders } from "./provider.ts";
 
 export default function usageExtension(pi: ExtensionAPI): void {
  let current: ExtensionContext | undefined;
  let redraw: (() => void) | undefined;
  let mode: string | undefined;
+ let route: ReturnType<typeof pinkshiftRoute>;
  let generation = 0, lookup = 0;
  let account: UsageAccount | undefined;
  let pending: { generation: number; model: unknown; ambiguous: boolean } | undefined;
@@ -15,6 +16,7 @@ export default function usageExtension(pi: ExtensionAPI): void {
  let clock: ReturnType<typeof setInterval> | undefined;
  let acquisition: ReturnType<typeof createUsageAcquisition> | undefined;
  const stop = () => {
+  route = undefined;
   generation++; lookup++; pending = undefined; account = undefined;
   if (clock) clearInterval(clock); clock = undefined;
   acquisition?.dispose(); acquisition = undefined; redraw = undefined;
@@ -55,8 +57,21 @@ export default function usageExtension(pi: ExtensionAPI): void {
  pi.events.on("usage:context", (request: any) => { if (typeof request?.reply === "function") request.reply(current ? contextUsage(current, pi.getSettings()) : undefined); });
  pi.events.on("usage:allowance", (request: any) => { if (typeof request?.reply === "function") request.reply(allowanceData(acquisition?.get())); });
  pi.events.on("modes:change", (value: any) => { mode = value === "ask" || value === "work" ? value : undefined; redraw?.(); });
- for (const event of ["thinking_level_select", "session_compact", "session_info_changed", "session_tree"] as const) pi.on(event, (_event, ctx) => { current = ctx; redraw?.(); });
- pi.on("model_select", (_event, ctx) => { generation++; lookup++; pending = undefined; account = undefined; acquisition?.activate(); redraw?.(); void resolve(ctx, true); });
+ pi.events.on("pinkshift:selection", value => {
+  if (!redraw) return;
+  const next = pinkshiftRoute(value, current?.model);
+  if (!next && value !== null) return;
+  route = next;
+  redraw();
+ });
+ for (const event of ["thinking_level_select", "session_compact", "session_info_changed", "session_tree"] as const) pi.on(event, (_event, ctx) => {
+  if (event === "thinking_level_select" || event === "session_tree") route = undefined;
+  current = ctx; redraw?.();
+ });
+ pi.on("model_select", (_event, ctx) => {
+  route = undefined;
+  generation++; lookup++; pending = undefined; account = undefined; acquisition?.activate(); redraw?.(); void resolve(ctx, true);
+ });
  pi.on("turn_start", (_event, ctx) => { void resolve(ctx, true); });
  pi.on("before_provider_request", async (_event, ctx) => {
   const overlapping = outstanding > 0;
@@ -100,7 +115,7 @@ export default function usageExtension(pi: ExtensionAPI): void {
      const sorted = value?.kind === "windows" ? value.windows.sort((a, b) => a.minutes - b.minutes) : [];
      const map = (w: typeof sorted[number]) => ({ label: w.minutes % 1440 === 0 ? `${w.minutes / 1440}d` : w.minutes % 60 === 0 ? `${w.minutes / 60}h` : `${w.minutes}m`, percent: w.usedPercent, resetAt: w.resetAt });
      if (sorted.length) return sorted[0].minutes >= 10080 ? { weekly: map(sorted[0]) } : { shortTerm: map(sorted[0]) };
-    }), dispose() { unsubscribe(); stop(); } };
+    }, () => route), dispose() { unsubscribe(); stop(); } };
    });
   } catch { stop(); ctx.ui.setFooter(undefined); }
  });

@@ -123,6 +123,10 @@ Rules:
 3. Document it in `README.md` under **Extensions** and **Configuration**.
 4. Run `/reload` and verify the new surface appears once.
 
+## Usage and Pinkshift
+
+Keep `pinkshift:selection` optional and display-only. Validate scope and match the active virtual provider and model ID before replacing the model label. Never use event data for credentials, allowance acquisition or context accounting. Clear the override on `null`, model or thinking changes, tree navigation and footer teardown. Cover both scopes and the standard fallback in `tests/usage.test.ts`.
+
 ## Editing or removing
 
 - Edit files under `extensions/`.

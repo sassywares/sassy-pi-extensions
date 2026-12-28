@@ -54,7 +54,20 @@ function aligned(left: string, right: string, width: number): string {
  return left + " ".repeat(Math.max(0, width - visibleWidth(left) - rightWidth)) + right;
 }
 
-export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: ReadonlyFooterDataProvider, settings: () => unknown, mode: () => string | undefined, onError: () => void, providerUsage: () => ProviderUsage | undefined = () => undefined) {
+/** The optional bus payload supplies display text only, never an acquisition identity. */
+export function pinkshiftRoute(value: unknown, selected: ExtensionContext["model"]) {
+ if (selected?.api !== "pi-virtual" || !value || typeof value !== "object") return;
+ const { virtualProvider, virtualModel, scope, provider, model, thinkingLevel } = value as Record<string, unknown>;
+ if (virtualProvider !== selected.provider || virtualModel !== selected.id) return;
+ if (scope !== "general" && scope !== "provider") return;
+ if (typeof provider !== "string" || !provider || clean(provider) !== provider ||
+     typeof model !== "string" || !model || clean(model) !== model ||
+     typeof thinkingLevel !== "string" || !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(thinkingLevel)) return;
+ const label = scope === "general" ? `pinkshift (${provider}/${model})` : `pinkshift/${provider} (${model})`;
+ return { selected, label: `${label} • ${thinkingLevel}` };
+}
+
+export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: ReadonlyFooterDataProvider, settings: () => unknown, mode: () => string | undefined, onError: () => void, providerUsage: () => ProviderUsage | undefined = () => undefined, route: () => ReturnType<typeof pinkshiftRoute> = () => undefined) {
  let failed = false;
  return {
   invalidate() {},
@@ -73,7 +86,9 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
      totals.cost += u.cost?.total || 0;
     }
     const stats = [totals.input && `↑${number(totals.input)}`, totals.output && `↓${number(totals.output)}`, totals.cacheRead && `R${number(totals.cacheRead)}`, totals.cacheWrite && `W${number(totals.cacheWrite)}`, totals.cost && `$${totals.cost.toFixed(3)}`].filter(Boolean).join(" ");
-    const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}${ctx.model.reasoning ? ` • ${ctx.thinkingLevel || "off"}` : ""}` : "no-model";
+    const routed = route();
+    const model = routed && routed.selected === ctx.model ? routed.label :
+     ctx.model ? `${ctx.model.provider}/${ctx.model.id}${ctx.model.reasoning ? ` • ${ctx.thinkingLevel || "off"}` : ""}` : "no-model";
     const usage = contextUsage(ctx, settings());
     const percent = usage?.windowPercent;
     const value = percent == null ? "?" : `${Math.round(percent)}%`;

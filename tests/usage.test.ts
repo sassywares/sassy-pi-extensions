@@ -190,6 +190,77 @@ test("lifecycle requests mode, redraws and restores native footer on failure", a
 });
 
 
+test("Pinkshift replaces only the active virtual model label, without acquiring a physical account", () => {
+ const events = new Map<string, Function>(), handlers = new Map<string, Function>();
+ let redraws = 0, auth = 0, footer: any;
+ const pi = {
+  events: { on: (name: string, fn: Function) => events.set(name, fn), emit: () => {} },
+  on: (name: string, fn: Function) => handlers.set(name, fn), getSettings: () => ({}),
+ };
+ usageExtension(pi as any);
+ const context = ctx();
+ context.mode = "tui";
+ const general = { ...context.model, api: "pi-virtual", provider: "pinkshift", id: "general" };
+ const scoped = { ...general, id: "deepseek" };
+ context.model = general;
+ context.modelRegistry = { getApiKeyAndHeaders: () => { auth++; return { ok: false }; } };
+ context.sessionManager.getEntries = () => [{ type: "message", message: { usage: { input: 12, output: 3, cost: { total: 0.1 } } } }];
+ context.ui = { setFooter: (factory: Function) => {
+  footer = factory({ requestRender: () => redraws++ }, { fg: (_: string, s: string) => s }, {
+   getGitBranch: () => "main", getExtensionStatuses: () => new Map([["other", "ready"]]), onBranchChange: () => () => {},
+  });
+ } };
+ const select = (model: any) => { context.model = model; handlers.get("model_select")!({ model }, context); };
+ const publish = events.get("pinkshift:selection")!;
+ const auto = { scope: "general", virtualProvider: "pinkshift", virtualModel: "general", provider: "openai-codex", model: "gpt-6.3-astra", thinkingLevel: "high" };
+ const deepseek = { scope: "provider", virtualProvider: "pinkshift", virtualModel: "deepseek", provider: "deepseek", model: "deepseek-flash", thinkingLevel: "medium" };
+ const row = () => footer.render(100)[1].replace(/ +/g, " ");
+ handlers.get("session_start")!({}, context);
+ try {
+  events.get("modes:change")!("ask");
+  const original = footer.render(100);
+  expect(row()).toBe("↑12 ↓3 $0.100 pinkshift/general • low");
+  for (const invalid of [{}, { ...auto, model: 1 }, { ...auto, provider: "\x1b[31mspoof" }, { ...auto, scope: "other" }, { ...auto, thinkingLevel: "invalid" }, deepseek]) publish(invalid);
+  expect(footer.render(100)).toEqual(original);
+  const before = redraws;
+  publish(auto);
+  expect(redraws).toBe(before + 1);
+  expect(row()).toBe("↑12 ↓3 $0.100 pinkshift (openai-codex/gpt-6.3-astra) • high");
+  expect(footer.render(100).slice(2)).toEqual(original.slice(2));
+  expect(original[2]).toEndWith("ask");
+  expect(original[3]).toBe("ready");
+  select(scoped);
+  expect(row()).toBe("↑12 ↓3 $0.100 pinkshift/deepseek • low");
+  publish(deepseek);
+  publish(auto); // Late route from the previous selection.
+  expect(row()).toBe("↑12 ↓3 $0.100 pinkshift/deepseek (deepseek-flash) • medium");
+  for (let width = 1; width <= 80; width++) expect(footer.render(width).every((line: string) => visibleWidth(line) <= width)).toBe(true);
+  expect(auth).toBe(0);
+  let allowance: unknown = "not called";
+  events.get("usage:allowance")!({ reply: (value: unknown) => { allowance = value; } });
+  expect(allowance).toBeUndefined();
+  publish(null);
+  expect(row()).toEndWith("pinkshift/deepseek • low");
+  publish(deepseek);
+  select({ ...scoped, api: "physical" });
+  publish(deepseek);
+  expect(row()).toBe("↑12 ↓3 $0.100 pinkshift/deepseek • low");
+  select({ ...general, provider: "pinkshift-general", id: "provider-general" });
+  publish({ ...deepseek, virtualProvider: "pinkshift-general", virtualModel: "provider-general", provider: "general", thinkingLevel: "off" });
+  expect(row()).toEndWith("pinkshift/general (deepseek-flash) • off");
+  select(general);
+  for (const reset of ["session_tree", "thinking_level_select", "session_start"]) {
+   publish(auto);
+   if (reset === "session_start") footer.dispose();
+   handlers.get(reset)!({}, context);
+   expect(footer.render(100)).toEqual(original);
+  }
+  publish(auto);
+  select(ctx().model);
+  expect(row()).toBe("↑12 ↓3 $0.100 test/model • low");
+ } finally { footer.dispose(); handlers.get("session_shutdown")!(); }
+});
+
 test("delayed Codex auth preserves fallback cache and rejects stale requests", async () => {
  const handlers = new Map<string, Function>(), events = new Map<string, Function>();
  let factory!: Function, release!: (value: any) => void, delayed = false, calls = 0;

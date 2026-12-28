@@ -88,6 +88,10 @@ For bundled Sassy roles, a shared file under `/tmp/sassywares/grounding/`, writt
 
 The current context tokens as a percentage of the full context window. A single-space gap on the footer bar marks the effective enabled auto-compaction threshold when valid and space permits. It is not provider allowance or cumulative session usage.
 
+## Pinkshift route label
+
+The optional second-row model label for a matching virtual selection. It shows the physical target and effective thinking level, with the provider inside parentheses for general routing and after `pinkshift/` for provider-scoped routing. It is not an account identity or a source of provider allowance.
+
 ## Provider allowance
 
 A provider-reported consumption window or remaining balance for the active account, distinct from context pressure. The footer prefers the shortest available window; unsupported or unavailable data is omitted.
