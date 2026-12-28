@@ -50,6 +50,28 @@ test("monitor, editor navigation, history and targeted cancellation", async () =
 });
 
 
+test("fallback editor embeds Pi's working status while preserving custom editors", () => {
+  const handlers: Record<string, Function> = {};
+  let factory: any;
+  const ui = { getEditorComponent: () => factory, setEditorComponent: (f: any) => { factory = f; }, setWidget() {} };
+  const ctx = { mode: "tui", ui };
+  installAgentUI({ on(n: string, f: Function) { handlers[n] = f; }, registerCommand() {} } as any, () => [], () => {});
+  handlers.session_start({}, ctx);
+  const fallback = factory({}, {}, {});
+  expect(fallback.embedWorkingStatus).toBe(true);
+  handlers.session_shutdown({}, ctx);
+  expect(factory).toBeUndefined();
+
+  const custom = { getText: () => "draft", handleInput() {}, embedWorkingStatus: false };
+  const prior = () => custom;
+  factory = prior;
+  handlers.session_start({}, ctx);
+  expect(factory({}, {}, {})).toBe(custom);
+  expect(custom.embedWorkingStatus).toBe(false);
+  handlers.session_shutdown({}, ctx);
+  expect(factory).toBe(prior);
+});
+
 test("widget follows the installed editor's live horizontal padding at both edges", () => {
   const handlers: Record<string, Function> = {};
   let padding = 2, factory: any = () => ({ getText: () => "draft", getPaddingX: () => padding, handleInput() {} }), widget: any;

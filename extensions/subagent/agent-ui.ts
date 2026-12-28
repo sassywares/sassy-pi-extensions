@@ -42,7 +42,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
     const prior = ctx.ui.getEditorComponent();
     let installedEditor: { getPaddingX?: () => number } | undefined;
     const factory: NonNullable<typeof prior> = (tui, theme, keys) => {
-      const editor = prior ? prior(tui, theme, keys) : new CustomEditor(tui, theme, keys);
+      const editor = prior ? prior(tui, theme, keys) : new CustomEditor(tui, theme, keys, { embedWorkingStatus: true });
       installedEditor = editor;
       const handle = editor.handleInput.bind(editor);
       editor.handleInput = (data: string) => {
