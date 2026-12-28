@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import extension from "../extensions/subagent/index";
-import { Key } from "@earendil-works/pi-tui";
+import { Key, visibleWidth } from "@earendil-works/pi-tui";
 
 const fixture = path.resolve(import.meta.dir, "fixtures/subagent-child.cjs");
 const originalArg = process.argv[1];
@@ -34,7 +34,8 @@ async function until(predicate: () => boolean, label: string, timeout = 4000) {
 }
 const started = (name: string) => fs.existsSync(path.join(dir, `${name}.started`));
 const release = (name: string) => fs.writeFileSync(path.join(dir, `${name}.release`), "");
-const run = (params: any, signal = new AbortController().signal) => tool.execute("call", { agentScope: "project", ...params }, signal, undefined, ctx);
+let callNumber = 0;
+const run = (params: any, signal = new AbortController().signal) => tool.execute(`call-${++callNumber}`, { agentScope: "project", ...params }, signal, undefined, ctx);
 const single = (task: string) => ({ agent: "fixture", task });
 async function steerWhenReady(id: string, message: string) {
   const end = Date.now() + 4000;
@@ -230,15 +231,55 @@ describe("controlled child dispatch", () => {
 
   test("overlapping foreground calls can be targeted and fallback skips completed calls", async () => {
     const first = run({ ...single("overlap-a"), background: false });
-    const id = notifications.at(-1)!.match(/Foreground subagent ([\w-]+)/)![1];
     const second = run({ ...single("overlap-b"), background: false });
     await until(() => started("overlap-a") && started("overlap-b"), "overlapping children");
-    await commands.background.handler(id, ctx);
-    expect((await first).content[0].text).toContain(id);
-    await shortcuts[Key.ctrlShift("b")].handler(ctx);
-    expect((await second).content[0].text).toContain("started");
+    const monitor = commands.agents.handler("", ctx);
+    component.render(150); component.handleInput("\r"); component.handleInput("i");
+    const jobId = component.render(150).join(" ").match(/Job ID: ([0-9a-f-]+)/)?.[1];
+    expect(jobId).toBeDefined();
+    finish(); await monitor;
+    await commands.background.handler(jobId, ctx);
+    expect((await first).content[0].text).toContain("overlap-a");
+    await commands.background.handler("", ctx);
+    expect((await second).content[0].text).toContain("overlap-b");
     release("overlap-a"); release("overlap-b");
     await until(() => messages.length === 2, "overlap outcomes");
+  });
+
+  test("foreground render resizes, styles metadata and clears on handoff", async () => {
+    ctx.model = { provider: "example", id: "GPT-6.3-ASTRA" };
+    const args = { ...single("reported-model"), background: false, agentScope: "project" };
+    const styles: string[] = [];
+    const theme = { fg: (style: string, text: string) => { styles.push(style); return text; }, bold: (text: string) => text };
+    let invalidations = 0;
+    let partial: any;
+    let composed = "";
+    const compose = () => {
+      composed = tool.renderCall(args, theme, renderContext).render(90).join(" ");
+      if (partial) composed += tool.renderResult(partial, { expanded: true }, theme, renderContext).render(90).join(" ");
+    };
+    const renderContext = { toolCallId: "render-call", invalidate: () => { invalidations++; compose(); } };
+    compose();
+    const result = tool.execute("render-call", args, new AbortController().signal, (update: any) => { partial = update; compose(); }, ctx);
+    await until(() => started("reported-model"), "render child");
+    await until(() => composed.includes("child-model-suffix"), "actual child model");
+    expect(composed).not.toContain("reported-model");
+    const view = tool.renderCall(args, theme, renderContext);
+    const wide = view.render(90);
+    expect(wide).toHaveLength(1);
+    expect(wide[0]).toContain("Foreground sub-agent · fixture · child-model-suffix");
+    expect(wide[0].endsWith("[Ctrl+B] Send to background")).toBe(true);
+    expect(view.render(35)).toHaveLength(2);
+    expect(view.render(35)[1].endsWith("[Ctrl+B] Send to background")).toBe(true);
+    expect(view.render(1).every((line: string) => visibleWidth(line) <= 1)).toBe(true);
+    expect(styles).toContain("accent");
+    expect(invalidations).toBeGreaterThan(0);
+    await shortcuts[Key.ctrlShift("b")].handler(ctx);
+    const acknowledgement = await result;
+    expect(composed).not.toContain("[Ctrl+B]");
+    expect(tool.renderResult(acknowledgement, { expanded: true }, theme, renderContext).render(90).join(" ")).toContain("started");
+    release("reported-model");
+    await until(() => messages.length === 1, "render outcome");
   });
 
   test("completion and transfer boundary delivers exactly one outcome", async () => {

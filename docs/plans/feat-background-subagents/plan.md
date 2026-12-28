@@ -31,6 +31,7 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 - D14 (R09): Animate active sub-agent indicators with a rotating arc at about 100 ms per frame while visible. Queued indicators remain static.
 - D15 (R11): On the right before metrics, show the effective model as a muted lowercase ID without provider prefix (e.g. `gpt-6.3-astra`) in both the widget and inspection. Omit the model column first on narrow displays; do not invent unresolved names.
 - D16 (R13): Keep the truncated task’s ellipsis the same dim colour as its description.
+- D17 (R14): Use foreground notice A: left-aligned `Foreground sub-agent · role · lowercase-model` (model when known) and a highlighted `[Ctrl+B] Send to background` action aligned to the right edge of Pi’s padded content area. Fall back to a right-aligned second line on narrow terminals. No prompt, IDs or extra commands. Capital B implies Shift in the label; D10’s physical binding is unchanged.
 - D10: Use Ctrl+Shift+B for foreground handoff; never intercept plain Ctrl+B. The user's tmux prefix is Ctrl+B. Only a distinct modified key event is eligible, not a guessed Shift from a legacy control byte (user-directed; Pi 1.11 `docs/tmux.md:13–22`).
 
 - D11: From an empty editor ↓ selects the live list, ↑/↓ navigates, Enter opens the selected conversation, and Esc returns to main. `/agents` exposes running and finished workers. Preserve drafts and scroll positions, including when a worker finishes while being viewed. Viewing a worker does not re-block the main agent. Ctrl+Shift+B is handoff only, not a view toggle (user-approved navigation).
@@ -168,3 +169,4 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 | [R11](revisions/R11-worker-model.md) | 2026-12-28 | amend | P2 | Show the lowercase model ID at right | applied |
 | [R12](revisions/R12-inspection-spacing.md) | 2026-12-28 | gap | P2 | Separate the header, task and controls | applied |
 | [R13](revisions/R13-excerpt-ellipsis.md) | 2026-12-28 | gap | P2 | Match the task ellipsis colour | applied |
+| [R14](revisions/R14-foreground-notice.md) | 2026-12-28 | amend | P3 | Compact foreground notification with right-aligned action | open |

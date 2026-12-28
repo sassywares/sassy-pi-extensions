@@ -32,7 +32,7 @@ import {
 	getMarkdownTheme,
 	withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
-import { Container, Key, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
+import { Container, Key, Markdown, Spacer, Text, visibleWidth, truncateToWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
 	type AgentConfig,
@@ -617,7 +617,10 @@ async function runSingleAgent(
 					finishRpc();
 				}
 				recordTranscript(event);
-				if ((event.type === "message_start" || event.type === "message_update" || event.type === "message_end") && event.message?.role === "assistant" && typeof event.message.model === "string" && event.message.model) row.model = event.message.model;
+				if ((event.type === "message_start" || event.type === "message_update" || event.type === "message_end") && event.message?.role === "assistant" && typeof event.message.model === "string" && event.message.model) {
+					row.model = event.message.model;
+					if (currentResult.model !== event.message.model) { currentResult.model = event.message.model; emitUpdate(); }
+				}
 				if (event.type === "message_start" && event.message?.role === "user") row.userMessages = (row.userMessages ?? 0) + 1;
 				if (event.type === "tool_execution_start") {
 					row.activity = `Tool: ${event.toolName ?? "running"}`;
@@ -836,6 +839,9 @@ export default function (pi: ExtensionAPI) {
 	installAgentUI(pi, () => history.list(), (id) => history.cancel(id), steerWorker);
 	let outbox: string[] = [];
 	const foreground = new Map<string, () => boolean>();
+	const foregroundLabels = new Map<string, string>();
+	const callInvalidators = new Map<string, () => void>();
+	const refreshCall = (id: string) => callInvalidators.get(id)?.();
 	const handoff = (ctx: Pick<ExtensionContext, "ui">, target = "") => {
 		const entries = [...foreground.entries()].reverse();
 		for (const [id, transfer] of entries) {
@@ -872,7 +878,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("session_before_switch", warn);
 	pi.on("session_before_fork", warn);
-	pi.on("session_shutdown", () => { foreground.clear(); steering.clear(); scheduler.shutdown(); outbox = []; activity(); });
+	pi.on("session_shutdown", () => { foreground.clear(); foregroundLabels.clear(); callInvalidators.clear(); steering.clear(); scheduler.shutdown(); outbox = []; activity(); });
 	pi.on("session_start", () => {
 		history = new AgentHistory();
 		if (scheduler.isClosed) scheduler = new JobScheduler(MAX_CONCURRENCY);
@@ -894,7 +900,7 @@ export default function (pi: ExtensionAPI) {
 		].join(" "),
 		parameters: SubagentParams,
 
-		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const owner = scheduler;
 			if (params.steer !== undefined || params.message !== undefined) {
 				if (params.agent !== undefined || params.task !== undefined || params.tasks !== undefined || params.chain !== undefined || params.background !== undefined || params.cwd !== undefined || params.profile !== undefined || params.agentScope !== undefined || params.confirmProjectAgents !== undefined) return { content: [{ type: "text", text: "Steering cannot be combined with dispatch parameters." }], isError: true };
@@ -982,7 +988,16 @@ export default function (pi: ExtensionAPI) {
 			}
 			const background = ctx.mode === "tui" && params.background !== false;
 			let detached = background;
-			const update: OnUpdateCallback | undefined = background || !onUpdate ? undefined : (partial) => { if (!detached && scheduler === owner && !owner.isClosed) onUpdate(partial); };
+			const update: OnUpdateCallback | undefined = background ? undefined : (partial) => {
+				if (detached || scheduler !== owner || owner.isClosed) return;
+				const actual = !hasChain && !hasTasks && partial.details?.results[0]?.model;
+				if (actual && foregroundLabels.has(toolCallId)) {
+					const model = actual.includes("/") ? actual.slice(actual.indexOf("/") + 1) : actual;
+					const label = [params.agent, model.toLowerCase()].filter(Boolean).join(" · ");
+					if (foregroundLabels.get(toolCallId) !== label) { foregroundLabels.set(toolCallId, label); refreshCall(toolCallId); }
+				}
+				onUpdate?.(partial);
+			};
 			const dispatchController = new AbortController();
 			const abortFromCaller = () => dispatchController.abort();
 			if (!background && signal) {
@@ -1201,20 +1216,46 @@ export default function (pi: ExtensionAPI) {
 				detached = true;
 				signal?.removeEventListener("abort", abortFromCaller);
 				deliver();
+				foregroundLabels.delete(toolCallId);
+				refreshCall(toolCallId);
 				resolveHandoff(acknowledgement());
 				return true;
 			};
 			foreground.set(id, transfer);
-			ctx.ui.notify(`Foreground subagent ${id}: ${params.task ?? (hasChain ? "chain" : "parallel")} · Ctrl+Shift+B or /background moves this run to the background; /agents shows workers.`, "info");
+			const config = agents.find(a => a.name === params.agent);
+			const selected = config && resolveAgentModel(config, dispatchDefaults.profile ?? { name: DEFAULT_PROFILE, source: "default" as const }, dispatchDefaults).model;
+			const model = selected?.includes("/") ? selected.slice(selected.indexOf("/") + 1) : selected;
+			foregroundLabels.set(toolCallId, hasChain ? "chain" : hasTasks ? "parallel" : [params.agent, model?.toLowerCase()].filter(Boolean).join(" · "));
+			refreshCall(toolCallId);
 			try {
 				return await Promise.race([running.then((result) => { settled = true; return result; }), handoffPromise]);
 			} finally {
 				foreground.delete(id);
+				foregroundLabels.delete(toolCallId);
+				refreshCall(toolCallId);
+				callInvalidators.delete(toolCallId);
 				signal?.removeEventListener("abort", abortFromCaller);
 			}
 		},
 
-		renderCall(args, theme, _context) {
+		renderCall(args, theme, context) {
+			callInvalidators.set(context.toolCallId, context.invalidate);
+			const label = foregroundLabels.get(context.toolCallId);
+			if (label !== undefined) {
+				const clean = label.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ");
+				return {
+					invalidate() {},
+					render(width: number) {
+						width = Math.max(1, Math.floor(width));
+						const left = theme.fg("toolTitle", `Foreground sub-agent · ${clean}`);
+						const right = theme.fg("accent", theme.bold("[Ctrl+B]")) + theme.fg("muted", " Send to background");
+						const lw = visibleWidth(left), rw = visibleWidth(right);
+						if (lw + 1 + rw <= width) return [left + " ".repeat(width - lw - rw) + right];
+						const clipped = truncateToWidth(right, width, "");
+						return [truncateToWidth(left, width, ""), " ".repeat(Math.max(0, width - visibleWidth(clipped))) + clipped];
+					},
+				};
+			}
 			const scope: AgentScope = args.agentScope ?? "user";
 			if (args.chain && args.chain.length > 0) {
 				let text =
@@ -1259,6 +1300,8 @@ export default function (pi: ExtensionAPI) {
 		},
 
 		renderResult(result, { expanded }, theme, _context) {
+			if (foregroundLabels.has(_context.toolCallId)) return new Text("", 0, 0);
+			callInvalidators.delete(_context.toolCallId);
 			const details = result.details as SubagentDetails | undefined;
 			if (!details || details.results.length === 0) {
 				const text = result.content[0];
