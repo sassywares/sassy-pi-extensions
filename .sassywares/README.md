@@ -60,7 +60,7 @@ If a skill tells you another skill is missing, choose the explicit project or us
 .agents/skills/sassy-setup/scripts/detect.sh --root . --check   # ~/.agents/skills/... for user scope
 ```
 
-The detector is offline and read-only. Setup `mode:check` runs it and separately inspects native roles without wiring them; under its setup commit gate, it may commit existing eligible setup-owned changes with approval. Neither moves the pin. The explicitly scoped CLI checks above separately check upstream and local changes without installing them.
+The detector is offline and read-only. Setup `mode:check` runs it and separately inspects native roles without wiring them; under its setup commit gate, it may commit existing eligible setup-owned changes with approval. Neither moves the pin. Both explicitly scoped CLI checks above look for upstream updates without installing them; only `-p` compares installed project files with `skills-lock.json`, while `-g` is not a local edit check.
 
 ## Workspace scripts
 
