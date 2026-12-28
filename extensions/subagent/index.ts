@@ -26,12 +26,13 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import {
 	CONFIG_DIR_NAME,
 	type ExtensionAPI,
+	type ExtensionContext,
 	formatReadLineRange,
 	getAgentDir,
 	getMarkdownTheme,
 	withFileMutationQueue,
 } from "@earendil-works/pi-coding-agent";
-import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
+import { Container, Key, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
 	type AgentConfig,
@@ -752,6 +753,18 @@ export default function (pi: ExtensionAPI) {
 	let history = new AgentHistory();
 	installAgentUI(pi, () => history.list(), (id) => history.cancel(id));
 	let outbox: string[] = [];
+	const foreground = new Map<string, () => boolean>();
+	const handoff = (ctx: Pick<ExtensionContext, "ui">, target = "") => {
+		const entries = [...foreground.entries()].reverse();
+		for (const [id, transfer] of entries) {
+			if (target && id !== target && !id.startsWith(target)) continue;
+			if (transfer()) { foreground.delete(id); return; }
+			foreground.delete(id);
+		}
+		ctx.ui.notify("No foreground subagent is available to background.", "info");
+	};
+	pi.registerShortcut(Key.ctrlShift("b"), { description: "Move foreground subagent to background", handler: async (ctx) => handoff(ctx) });
+	pi.registerCommand("background", { description: "Move foreground subagent to background", handler: async (args, ctx) => handoff(ctx, args.trim()) });
 	const flush = (ctx: { isIdle(): boolean }) => {
 		if (scheduler.isClosed || !ctx.isIdle() || outbox.length === 0) return;
 		const content = outbox.shift()!;
@@ -778,7 +791,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("session_before_switch", warn);
 	pi.on("session_before_fork", warn);
-	pi.on("session_shutdown", () => { scheduler.shutdown(); outbox = []; activity(); });
+	pi.on("session_shutdown", () => { foreground.clear(); scheduler.shutdown(); outbox = []; activity(); });
 	pi.on("session_start", () => {
 		history = new AgentHistory();
 		if (scheduler.isClosed) scheduler = new JobScheduler(MAX_CONCURRENCY);
@@ -881,11 +894,18 @@ export default function (pi: ExtensionAPI) {
 				if (invalid) return { content: [{ type: "text", text: `Agent failed: ${getResultOutput(invalid)}` }], details: makeDetails("single")([invalid]), isError: true };
 			}
 			const background = ctx.mode === "tui" && params.background !== false;
-			const update = background ? undefined : onUpdate;
+			let detached = background;
+			const update: OnUpdateCallback | undefined = background || !onUpdate ? undefined : (partial) => { if (!detached && scheduler === owner && !owner.isClosed) onUpdate(partial); };
 			const dispatchController = new AbortController();
-			const dispatchSignal = !background && signal ? AbortSignal.any([signal, dispatchController.signal]) : dispatchController.signal;
+			const abortFromCaller = () => dispatchController.abort();
+			if (!background && signal) {
+				if (signal.aborted) abortFromCaller();
+				else signal.addEventListener("abort", abortFromCaller, { once: true });
+			}
+			const dispatchSignal = dispatchController.signal;
+			const id = randomUUID();
 			const runScheduled = async (defaults: DispatchDefaults, agent: string, task: string, cwd: string | undefined, step: number | undefined, onChildUpdate: OnUpdateCallback | undefined, details: (results: SingleResult[]) => SubagentDetails) => {
-				const { row, controller } = history.create(agent, task);
+				const { row, controller } = history.create(agent, task, id);
 				const childSignal = AbortSignal.any([dispatchSignal, controller.signal]);
 				const promise = owner.run(async (sessionSignal) => {
 					row.status = "running";
@@ -1065,9 +1085,8 @@ export default function (pi: ExtensionAPI) {
 				details: makeDetails("single")([]),
 			};
 			};
-			if (!background) return dispatch();
-			const id = randomUUID();
-			void dispatch().then((result) => {
+			const running = dispatch();
+			const deliver = () => { void running.then((result) => {
 				if (owner.isClosed || scheduler !== owner) return;
 				const outcomes = result.details.results.map(r => r.status ?? (isFailedResult(r) ? "failed" : "completed"));
 				const state = outcomes.includes("failed") ? "failed" : outcomes.includes("timeout") ? "timeout" : outcomes.includes("cancelled") ? "cancelled" : result.isError ? "failed" : "completed";
@@ -1078,8 +1097,31 @@ export default function (pi: ExtensionAPI) {
 				if (owner.isClosed || scheduler !== owner) return;
 				outbox.push(`Background subagent ${id} failed: ${String(error)}`);
 				flush(ctx);
-			});
-			return { content: [{ type: "text", text: `Background subagent ${id} started. Yield; its outcome will arrive automatically.` }], details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]) };
+			}); };
+			const acknowledgement = () => ({ content: [{ type: "text" as const, text: `Background subagent ${id} started (${params.task ?? (hasChain ? "chain" : "parallel")}). Yield; its outcome will arrive automatically. Use /agents to inspect the same worker and return to the conversation.` }], details: makeDetails(hasChain ? "chain" : hasTasks ? "parallel" : "single")([]) });
+			if (background) { deliver(); return acknowledgement(); }
+			if (ctx.mode !== "tui") {
+				try { return await running; } finally { signal?.removeEventListener("abort", abortFromCaller); }
+			}
+			let resolveHandoff!: (value: ReturnType<typeof acknowledgement>) => void;
+			const handoffPromise = new Promise<ReturnType<typeof acknowledgement>>((resolve) => { resolveHandoff = resolve; });
+			let settled = false;
+			const transfer = () => {
+				if (settled || detached || owner.isClosed || scheduler !== owner || signal?.aborted) return false;
+				detached = true;
+				signal?.removeEventListener("abort", abortFromCaller);
+				deliver();
+				resolveHandoff(acknowledgement());
+				return true;
+			};
+			foreground.set(id, transfer);
+			ctx.ui.notify(`Foreground subagent ${id}: ${params.task ?? (hasChain ? "chain" : "parallel")} · Ctrl+Shift+B or /background moves this run to the background; /agents shows workers.`, "info");
+			try {
+				return await Promise.race([running.then((result) => { settled = true; return result; }), handoffPromise]);
+			} finally {
+				foreground.delete(id);
+				signal?.removeEventListener("abort", abortFromCaller);
+			}
 		},
 
 		renderCall(args, theme, _context) {

@@ -45,7 +45,7 @@ Keep Pi's main chat responsive while delegated work and the commands running ins
 |-------|------|--------|
 | P1 | Chat during a background dispatch | In progress |
 | P2 | Monitor and cancel individual agents | In progress |
-| P3 | Move foreground work to the background without a restart | Pending |
+| P3 | Move foreground work to the background without a restart | In progress |
 | P4 | Redirect a running agent via RPC | Pending |
 
 ## Phases

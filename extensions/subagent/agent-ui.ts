@@ -6,17 +6,21 @@ const clean = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 const clip = (value: string, width: number) => truncateToWidth(clean(value), Math.max(0, width));
 const count = (n: number) => n < 1000 ? String(n) : n < 1_000_000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
 const elapsed = (row: AgentRow) => `${Math.max(0, Math.floor(((row.endedAt ?? Date.now()) - row.startedAt) / 1000))}s`;
-const label = (row: AgentRow) => `${row.role} #${row.id.slice(0, 8)}`;
+const label = (row: AgentRow) => `${row.role} #${row.id.slice(0, 8)}${row.dispatchId ? ` job:${row.dispatchId.slice(0, 8)}` : ""}`;
 const summary = (row: AgentRow, frame: number, width: number) => {
   const icon = live(row) ? ["◐", "◓", "◑", "◒"][frame % 4] : "●";
-  let prefix = `${icon} ${row.status} ${label(row)}`;
+  let prefix = `${icon} ${row.status} ${label(row)} · ${row.task}`;
   let suffix = ` · ↑${count(row.input)} ↓${count(row.output)} · ${elapsed(row)}`;
-  if (visibleWidth(clean(prefix + suffix)) > width) {
+  let used = visibleWidth(clean(prefix + suffix));
+  if (used > width) {
     prefix = `${icon} ${row.status.slice(0, 3)} #${row.id.slice(0, 8)}`;
     suffix = ` ↑${count(row.input)} ↓${count(row.output)} ${elapsed(row)}`;
+    used = visibleWidth(clean(prefix + suffix));
   }
-  const room = Math.max(0, width - visibleWidth(clean(prefix + suffix)) - 3);
-  return clip(`${prefix}${room ? ` · ${clip(row.activity, room)}` : ""}${suffix}`, width);
+  if (used > width) { prefix = icon; used = visibleWidth(clean(prefix + suffix)); }
+  const room = Math.max(0, width - used - 3);
+  if (room && visibleWidth(clean(row.activity)) <= room) return `${prefix} · ${clean(row.activity)}${suffix}`;
+  return clip(`${prefix}${suffix}`, width);
 };
 const visualLines = (row: AgentRow, width: number) => row.lines.flatMap(line => line.split(/\r?\n/).flatMap(part => wrapTextWithAnsi(clean(part), Math.max(1, width))));
 
@@ -37,7 +41,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
       editor.handleInput = (data: string) => {
         const state = editor as typeof editor & { focused?: boolean; capturesViewportInput?: boolean };
         if (state.focused !== false && state.capturesViewportInput !== true && editor.getText() === "" && matchesKey(data, "down") && list().some(live)) {
-          void show(ctx);
+          void show(ctx, true);
           return;
         }
         handle(data);
@@ -70,7 +74,7 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
   pi.on("session_shutdown", () => { cleanup?.(); cleanup = undefined; });
   pi.registerCommand("agents", { description: "Inspect and cancel subagents", handler: async (_args, ctx) => { if (ctx.mode === "tui") await show(ctx); } });
 
-  async function show(ctx: ExtensionContext): Promise<void> {
+  async function show(ctx: ExtensionContext, liveOnly = false): Promise<void> {
     if (open) return;
     open = true;
     let selected = 0;
@@ -86,7 +90,8 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
           dispose() { refreshView = undefined; },
           render(width: number) {
             viewWidth = width;
-            const rows = list();
+            const allRows = list();
+            const rows = liveOnly ? allRows.filter(live) : allRows;
             if (selectedId) {
               const index = rows.findIndex(row => row.id === selectedId);
               if (index >= 0) selected = index;
@@ -95,27 +100,33 @@ export function installAgentUI(pi: ExtensionAPI, list: () => AgentRow[], cancel:
             selectedId = rows[selected]?.id;
             const height = Math.max(1, tui.terminal.rows - 4);
             if (conversation) {
-              const row = rows.find(item => item.id === conversation);
-              if (!row) return [clip("Agent no longer available · Esc back", width)];
+              const row = allRows.find(item => item.id === conversation);
+              if (!row) return [clip("Agent no longer available · Esc main", width)];
               const lines = visualLines(row, width);
               const max = Math.max(0, lines.length - height);
               const offset = Math.min(offsets.get(row.id) ?? max, max);
               if (offsets.has(row.id)) offsets.set(row.id, offset);
-              return [clip(`${label(row)} · ${row.status} · Esc list · ↑↓ scroll`, width), ...lines.slice(offset, offset + height)];
+              return [clip(`${label(row)} · ${row.status} · Esc main · ↑↓ scroll · ${row.task}`, width), ...lines.slice(offset, offset + height)];
             }
             const heading = confirming ? "Cancel this agent? y confirm · n/Esc back" : "Agents · ↑↓ select · Enter open · x cancel · Esc return";
             const start = Math.max(0, Math.min(selected - height + 1, rows.length - height));
-            return [clip(heading, width), ...(rows.length ? rows.slice(start, start + height).map((row, i) => `${start + i === selected ? ">" : " "} ${summary(row, frame, Math.max(0, width - 2))}`) : [clip("No agents in this session", width)])];
+            return [clip(heading, width), ...(rows.length ? rows.slice(start, start + height).map((row, i) => clip(`${start + i === selected ? ">" : " "} ${summary(row, frame, Math.max(0, width - 2))}`, width)) : [clip("No agents in this session", width)])];
           },
           handleInput(data: string) {
-            const rows = list();
+            const allRows = list();
+            const rows = liveOnly ? allRows.filter(live) : allRows;
+            if (selectedId) {
+              const index = rows.findIndex(row => row.id === selectedId);
+              if (index >= 0) selected = index;
+              else selected = Math.max(0, Math.min(selected, rows.length - 1));
+            }
             if (confirming) {
               if (data === "y" || data === "Y") { const row = rows.find(item => item.id === confirming); if (row && live(row)) cancel(row.id); confirming = undefined; }
               else if (data === "n" || matchesKey(data, "escape")) confirming = undefined;
             } else if (matchesKey(data, "escape")) {
               done();
             } else if (conversation) {
-              const row = rows.find(item => item.id === conversation);
+              const row = allRows.find(item => item.id === conversation);
               if (row && (matchesKey(data, "up") || matchesKey(data, "down"))) {
                 const height = Math.max(1, tui.terminal.rows - 4);
                 const max = Math.max(0, visualLines(row, viewWidth).length - height);

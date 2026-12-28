@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import extension from "../extensions/subagent/index";
+import { Key } from "@earendil-works/pi-tui";
 
 const fixture = path.resolve(import.meta.dir, "fixtures/subagent-child.cjs");
 const originalArg = process.argv[1];
@@ -15,6 +16,8 @@ let messages: any[];
 let tool: any;
 let ctx: any;
 let commands: Record<string, any>;
+let shortcuts: Record<string, any>;
+let notifications: string[];
 let component: any;
 let finish: () => void;
 const registerHook = (name: string, fn: Function) => {
@@ -33,7 +36,7 @@ const started = (name: string) => fs.existsSync(path.join(dir, `${name}.started`
 const release = (name: string) => fs.writeFileSync(path.join(dir, `${name}.release`), "");
 const run = (params: any, signal = new AbortController().signal) => tool.execute("call", { agentScope: "project", ...params }, signal, undefined, ctx);
 const single = (task: string) => ({ agent: "fixture", task });
-const fixtureAPI = () => ({ events, on: registerHook, registerCommand: (name: string, value: any) => { commands[name] = value; }, registerTool: (t: any) => { tool = t; }, getSettings: () => ({}), sendMessage: (...args: any[]) => messages.push(args) });
+const fixtureAPI = () => ({ events, on: registerHook, registerCommand: (name: string, value: any) => { commands[name] = value; }, registerShortcut: (key: string, value: any) => { shortcuts[key] = value; }, registerTool: (t: any) => { tool = t; }, getSettings: () => ({}), sendMessage: (...args: any[]) => messages.push(args) });
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-test-"));
@@ -41,9 +44,9 @@ beforeEach(() => {
   fs.writeFileSync(path.join(dir, ".pi/agents/fixture.md"), "---\nname: fixture\ndescription: test\n---\nfixture\n");
   process.argv[1] = fixture;
   process.env.PI_SUBAGENT_TELEMETRY = path.join(dir, "telemetry.jsonl");
-  hooks = {}; commands = {}; events = new EventEmitter(); messages = [];
+  hooks = {}; commands = {}; shortcuts = {}; notifications = []; events = new EventEmitter(); messages = [];
   extension(fixtureAPI() as any);
-  ctx = { cwd: dir, mode: "tui", hasUI: true, isIdle: () => true, ui: { confirm: async () => true, custom: (factory: Function) => new Promise<void>(resolve => { finish = resolve; component = factory({ terminal: { rows: 20 }, requestRender() {} }, {}, {}, resolve); }) }, isProjectTrusted: () => true };
+  ctx = { cwd: dir, mode: "tui", hasUI: true, isIdle: () => true, ui: { notify: (message: string) => notifications.push(message), confirm: async () => true, custom: (factory: Function) => new Promise<void>(resolve => { finish = resolve; component = factory({ terminal: { rows: 20 }, requestRender() {} }, {}, {}, resolve); }) }, isProjectTrusted: () => true };
 });
 
 afterEach(async () => {
@@ -113,6 +116,85 @@ describe("controlled child dispatch", () => {
     expect((await result).isError).toBe(true);
     expect(started("old-approval")).toBe(false);
   });
+
+  test("shortcut transfers the same foreground worker and detaches caller abort", async () => {
+    expect(shortcuts[Key.ctrlShift("b")]).toBeDefined();
+    expect(shortcuts[Key.ctrl("b")]).toBeUndefined();
+    const controller = new AbortController();
+    const result = run({ ...single("transfer"), background: false }, controller.signal);
+    await until(() => started("transfer"), "foreground child");
+    await shortcuts[Key.ctrlShift("b")].handler(ctx);
+    expect((await result).content[0].text).toContain("/agents");
+    controller.abort();
+    await commands.background.handler("", ctx);
+    expect(notifications.at(-1)).toContain("No foreground");
+    release("transfer");
+    await until(() => messages.length === 1, "transferred outcome");
+    expect(messages[0][0].content).toContain("output-transfer");
+    await Bun.sleep(100);
+    expect(messages).toHaveLength(1);
+  });
+
+  test("overlapping foreground calls can be targeted and fallback skips completed calls", async () => {
+    const first = run({ ...single("overlap-a"), background: false });
+    const id = notifications.at(-1)!.match(/Foreground subagent ([\w-]+)/)![1];
+    const second = run({ ...single("overlap-b"), background: false });
+    await until(() => started("overlap-a") && started("overlap-b"), "overlapping children");
+    await commands.background.handler(id, ctx);
+    expect((await first).content[0].text).toContain(id);
+    await shortcuts[Key.ctrlShift("b")].handler(ctx);
+    expect((await second).content[0].text).toContain("started");
+    release("overlap-a"); release("overlap-b");
+    await until(() => messages.length === 2, "overlap outcomes");
+  });
+
+  test("completion and transfer boundary delivers exactly one outcome", async () => {
+    const result = run({ ...single("boundary"), background: false });
+    await until(() => started("boundary"), "boundary child");
+    release("boundary");
+    await commands.background.handler("", ctx);
+    const text = (await result).content[0].text;
+    if (text.includes("started")) {
+      await until(() => messages.length === 1, "boundary outcome");
+      expect(messages[0][0].content).toContain("output-boundary");
+    } else {
+      expect(text).toBe("output-boundary");
+      expect(messages).toHaveLength(0);
+    }
+    await Bun.sleep(100);
+    expect(messages.length).toBe(text.includes("started") ? 1 : 0);
+  });
+
+  test("command fallback transfers foreground work", async () => {
+    const result = run({ ...single("fallback"), background: false });
+    await until(() => started("fallback"), "fallback child");
+    await commands.background.handler("", ctx);
+    expect((await result).content[0].text).toContain("started");
+    release("fallback");
+    await until(() => messages.length === 1, "fallback outcome");
+    expect(messages[0][0].content).toContain("output-fallback");
+  });
+
+  test("completed foreground work stays inline and cannot be transferred afterward", async () => {
+    const result = run({ ...single("inline"), background: false });
+    await until(() => started("inline"), "inline child");
+    release("inline");
+    expect((await result).content[0].text).toBe("output-inline");
+    await commands.background.handler("", ctx);
+    expect(notifications.at(-1)).toContain("No foreground");
+    expect(messages).toHaveLength(0);
+  });
+
+  test("caller abort before transfer prevents handoff", async () => {
+    const controller = new AbortController();
+    const result = run({ ...single("abort-before"), background: false }, controller.signal);
+    await until(() => started("abort-before"), "abort child");
+    controller.abort();
+    await commands.background.handler("", ctx);
+    expect(notifications.at(-1)).toContain("No foreground");
+    expect((await result).isError).toBe(true);
+    expect(messages).toHaveLength(0);
+  }, 15000);
 
   test("print mode waits inline even with background requested", async () => {
     ctx.mode = "print";
