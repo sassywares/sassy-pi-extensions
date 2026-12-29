@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import usageExtension from "../extensions/usage/index.ts";
 import { contextUsage } from "../extensions/usage/context.ts";
 import { createUsageFooter } from "../extensions/usage/footer.ts";
+import { loginProfiles } from "../extensions/usage/profiles.ts";
 
 const ctx = (tokens: number | null = 40000) => ({
  model: { provider: "test", id: "model", contextWindow: 100000, reasoning: true }, thinkingLevel: "low",
@@ -67,6 +70,149 @@ test("footer abbreviates only home and descendants before fitting", () => {
  } finally {
   if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
   if (previousProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = previousProfile;
+ }
+});
+
+test("the login name fits whole on row one or is omitted, with no change to other rows", () => {
+ const data = { getGitBranch: () => "main", getExtensionStatuses: () => new Map([["other", "ready"]]) } as any;
+ const footer = (profile?: string) => createUsageFooter(ctx(), { fg: (_: string, s: string) => s } as any, data,
+  () => ({}), () => "work", () => { throw Error("fallback"); }, undefined, undefined, profile);
+ const plain = footer(), named = footer("knit");
+ expect(named.render(80)[0]).toBe("/work (main) • name".padEnd(76) + "knit");
+ for (let width = 1; width <= 80; width++) {
+  const rows = named.render(width);
+  expect(rows.slice(1)).toEqual(plain.render(width).slice(1));
+  expect(visibleWidth(rows[0])).toBeLessThanOrEqual(width);
+  expect(stripTerminalSequences(rows[0])).not.toMatch(/• +knit$/);
+  if (width < 6) expect(rows[0]).toBe(plain.render(width)[0]);
+  else expect(stripTerminalSequences(rows[0])).toEndWith(" knit");
+ }
+});
+
+test("Usage registers a read-only interactive profiles command", async () => {
+ const commands = new Map<string, any>();
+ usageExtension({ registerCommand: (name: string, spec: any) => commands.set(name, spec), events: { on() {} }, on() {} } as any);
+ const notes: string[] = [];
+ await commands.get("profiles").handler("", { mode: "rpc", hasUI: true, ui: { notify: (s: string) => notes.push(s) } });
+ expect(notes).toEqual(["/profiles requires interactive Pi."]);
+});
+
+test("login profile follows the agent directory, not cwd; status is explicit, pinned, and read-only", async () => {
+ const home = mkdtempSync(join(tmpdir(), "usage-profiles-"));
+ const helper = join(home, ".pi/profiles-bin/pi-profiles");
+ const notes: string[] = [];
+ let panel: any, closed = false;
+ const terminal = { rows: 16 };
+ const context = { mode: "tui", ui: {
+  notify: (s: string) => notes.push(s),
+  custom: (factory: Function) => {
+   panel = factory({ terminal, requestRender() {} },
+    { bold: (s: string) => s, fg: (_: string, s: string) => s },
+    { matches: (data: string, key: string) => key === "tui.select." + data }, () => { closed = true; });
+  },
+ } } as any;
+ const profiles = [
+  { name: "default", providers: [{ id: "openai-codex", type: "oauth", token: "secret" }, { id: "deepseek", type: "api_key" }, { id: "other", type: "unknown" }] },
+  { name: "custom", providers: [{ id: "x".repeat(64), type: "api_key" }, { id: "y".repeat(64), type: "oauth" }] },
+  { name: "knit", providers: [] },
+  { name: "work-2", providers: null },
+ ];
+ const install = (dir: string, output: unknown) => {
+  writeFileSync(helper, `#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = status ] && [ "$2" = --json ] || exit 1
+[ "$PI_CODING_AGENT_DIR" = "$HOME/${dir}" ] || exit 1
+printf '%s' '${JSON.stringify(output)}'
+`, { mode: 0o700 });
+ };
+ const render = () => panel.render(80).join("\n");
+ const key = (name: string) => panel.handleInput(name);
+ try {
+  const main = loginProfiles(home, join(home, ".pi/agent"));
+  expect(main.footerLabel()).toBeUndefined();
+  await main.show(context);
+  expect(notes.pop()).toContain("Profile status unavailable");
+  mkdirSync(join(home, ".pi/profiles-bin"), { recursive: true });
+  for (const dir of [".pi/agent", ".pi/profiles/custom", ".pi/profiles/knit", "external/knit"]) {
+   mkdirSync(join(home, dir), { recursive: true });
+  }
+  symlinkSync(join(home, ".pi"), join(home, "alias"));
+  const paths: [string, string | null][] = [
+   [".pi/agent", "default"], ["alias/agent", "default"], ["external/knit", null],
+   [".pi/profiles/custom", "custom"], ["alias/profiles/knit", "knit"], [".pi/profiles/knit", "knit"],
+  ];
+  if (existsSync(join(home, ".PI/PROFILES/KNIT"))) paths.unshift([".PI/PROFILES/KNIT", "knit"], [".PI/AGENT", "default"]);
+  else {
+   install(".pi/profiles/KNIT", {});
+   expect(loginProfiles(home, join(home, ".pi/profiles/KNIT")).footerLabel()).toBe("custom directory");
+  }
+  for (const [dir, current] of paths) {
+   const login = loginProfiles(home, join(home, dir));
+   install(dir, { current, profiles });
+   const label = current ?? "custom directory";
+   expect(login.footerLabel()).toBe(label);
+   await login.show(context);
+   expect(notes).toEqual([]);
+   expect(render()).toContain("Active: " + label);
+   expect(render()).toContain("\ndefault\ncustom\nknit\nwork-2\n");
+   expect(render()).not.toContain(home);
+   if (current === null) expect(render()).toContain("not inspected");
+   if (current === "custom") expect(render()).toContain("Active: custom\n");
+  }
+  key("confirm");
+  expect(render()).toContain("No stored providers");
+  key("cancel");
+  key("down");
+  key("confirm");
+  expect(render()).toContain("Stored providers unavailable");
+  key("cancel");
+  key("down");
+  key("confirm");
+  expect(render()).toContain("OAuth  openai-codex  stored");
+  expect(render()).toContain("API key  deepseek  stored");
+  expect(render()).toContain("unknown  other  stored");
+  expect(render()).not.toContain("secret");
+  expect(panel.render(9).every((s: string) => visibleWidth(s) <= 9)).toBe(true);
+  key("cancel");
+  key("down");
+  key("confirm");
+  terminal.rows = 9;
+  const lines: string[] = [];
+  for (let i = 0; i < 30; i++) {
+   const frame = panel.render(9);
+   expect(frame.every((s: string) => visibleWidth(s) <= 9)).toBe(true);
+   lines.push(stripTerminalSequences(frame[1]).trim());
+   key("down");
+  }
+  expect(lines).toContain("API key");
+  expect(lines).toContain("OAuth");
+  expect(lines.join("").replaceAll(" ", "")).toContain("APIkey" + "x".repeat(64) + "storedOAuth" + "y".repeat(64) + "stored");
+  terminal.rows = 16;
+  expect(panel.render(96).join("\n")).toContain("API key  " + "x".repeat(64) + "  stored");
+  key("cancel");
+  expect(closed).toBe(false);
+  key("cancel");
+  expect(closed).toBe(true);
+
+  panel = undefined;
+  install("external/knit", { current: "custom", profiles });
+  await loginProfiles(home, join(home, "external/knit")).show(context);
+  expect(notes.pop()).toContain("Profile status unavailable");
+  writeFileSync(helper, "#!/bin/sh\necho 'unknown profile directory' >&2\nexit 1\n");
+  await loginProfiles(home, join(home, ".pi/profiles/knit/nested")).show(context);
+  expect(notes.pop()).toContain("Profile status unavailable");
+  expect(panel).toBeUndefined();
+  const invalid = (providers: unknown) => ({ current: "default", profiles: [{ name: "default", providers }] });
+  for (const output of [{ current: "knit", profiles }, invalid([{ id: "bad\x1b[0m", type: "oauth" }]), invalid([{ id: "provider", type: "secret" }]), invalid({}), "secret"]) {
+   install(".pi/agent", output);
+   await main.show(context);
+  }
+  writeFileSync(helper, "#!/bin/sh\necho secret >&2\nexit 1\n");
+  await main.show(context);
+  expect(panel).toBeUndefined();
+  expect(notes).toHaveLength(6);
+  expect(notes.join(" ")).not.toContain("secret");
+ } finally {
+  rmSync(home, { recursive: true, force: true });
  }
 });
 
@@ -159,7 +305,7 @@ test("lifecycle requests mode, redraws and restores native footer on failure", a
   events: { on: (name: string, fn: Function) => events.set(name, fn), emit: (name: string) => { if (name === "modes:request") { requests++; events.get("modes:change")?.("work"); } } },
   on: (name: string, fn: Function) => handlers.set(name, fn), getSettings: () => ({}),
  };
- usageExtension(pi as any);
+ usageExtension({ ...pi, registerCommand() {} } as any);
  const context = { ...ctx(), mode: "tui", ui: { setFooter: (fn: Function | undefined) => { if (fn) factory = fn; else native++; } } };
  handlers.get("session_start")?.({}, context);
  expect(requests).toBe(1);
@@ -197,7 +343,7 @@ test("Pinkshift replaces only the active virtual model label, without acquiring 
   events: { on: (name: string, fn: Function) => events.set(name, fn), emit: () => {} },
   on: (name: string, fn: Function) => handlers.set(name, fn), getSettings: () => ({}),
  };
- usageExtension(pi as any);
+ usageExtension({ ...pi, registerCommand() {} } as any);
  const context = ctx();
  context.mode = "tui";
  const general = { ...context.model, api: "pi-virtual", provider: "pinkshift", id: "general" };
@@ -271,7 +417,7 @@ test("delayed Codex auth preserves fallback cache and rejects stale requests", a
  for (const [k] of proxies) delete process.env[k];
  globalThis.fetch = (async () => { calls++; return new Response(JSON.stringify({ rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18000 } } })); }) as typeof fetch;
  const pi = { on: (name: string, fn: Function) => handlers.set(name, fn), events: { on: (name: string, fn: Function) => events.set(name, fn), emit: () => {} }, getSettings: () => ({}) };
- usageExtension(pi as any);
+ usageExtension({ ...pi, registerCommand() {} } as any);
  const model = { ...ctx().model, provider: "openai-codex", api: "openai-codex-responses", baseUrl: "https://chatgpt.com/backend-api" };
  const context = { ...ctx(), model, mode: "tui", modelRegistry: { isUsingOAuth: () => true, getApiKeyAndHeaders: () => delayed ? new Promise(resolve => { release = resolve; }) : Promise.resolve({ ok: true, apiKey: key }) }, ui: { setFooter: (fn: Function) => { factory = fn; } } };
  let footer: any;
@@ -307,7 +453,7 @@ test("late responses remain ambiguous across model, turn and session cleanup", a
  const handlers = new Map<string, Function>();
  let factory!: Function;
  const pi = { on: (name: string, fn: Function) => handlers.set(name, fn), events: { on: () => {}, emit: () => {} }, getSettings: () => ({}) };
- usageExtension(pi as any);
+ usageExtension({ ...pi, registerCommand() {} } as any);
  const model = { ...ctx().model, provider: "anthropic", baseUrl: "https://api.anthropic.com" };
  const context = { ...ctx(), model, mode: "tui", modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fake" }) }, ui: { setFooter: (fn: Function) => { factory = fn; } } };
  const makeFooter = () => factory({ requestRender: () => {} }, { fg: (_: string, s: string) => s }, { getGitBranch: () => undefined, getExtensionStatuses: () => new Map(), onBranchChange: () => () => {} });
@@ -336,7 +482,7 @@ test("passive HTTP headers redraw the active footer and switches clear usage", a
  const handlers = new Map<string, Function>(), events = new Map<string, Function>();
  let factory!: Function, redraws = 0;
  const pi = { on: (name: string, fn: Function) => handlers.set(name, fn), events: { on: (name: string, fn: Function) => events.set(name, fn), emit: () => {} }, getSettings: () => ({}) };
- usageExtension(pi as any);
+ usageExtension({ ...pi, registerCommand() {} } as any);
  const model = { ...ctx().model, provider: "anthropic", baseUrl: "https://api.anthropic.com" };
  const context = { ...ctx(), model, mode: "tui", modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fake" }) }, ui: { setFooter: (fn: Function) => { factory = fn; } } };
  handlers.get("session_start")!({}, context); await Promise.resolve();

@@ -36,6 +36,7 @@ sassy-pi-extensions/
 │   │   ├── provider.ts
 │   │   ├── context.ts
 │   │   ├── footer.ts
+│   │   ├── profiles.ts
 │   │   └── index.ts
 │   └── subagent/
 │       ├── agent-ui.ts
@@ -126,6 +127,8 @@ Rules:
 
 ## Usage and Pinkshift
 
+Usage's first-row login name is derived from Pi's running agent directory, never cwd, subagent profiles or Pinkshift. Keep login metadata out of the render path: only an explicit `/profiles` invokes the fixed user-installed helper, with the actual agent directory pinned, and shows validated metadata only.
+
 `extensions/subagent/pinkshift.ts` uses a separate synchronous `pinkshift:prepare-child` request at spawn. Preserve ordinary model and thinking inheritance when the selected model has no participating router, but strip stale `PINKSHIFT_DELEGATION_CONTEXT` from the child environment. Use only the router’s own entry file, required startup flag and child context. Never infer a pin from an inherited profile label. Hold the lease until spawn fails or the process exits, not until a background acknowledgement, RPC settlement or shutdown timeout. Bound the shutdown wait and report possible orphan PIDs. Keep the physical answer visible in worker results and monitor rows.
 
 Keep `pinkshift:selection` optional and display-only. Validate scope and match the active virtual provider and model ID before replacing the model label. Never use event data for credentials, allowance acquisition or context accounting. Clear the override on `null`, model or thinking changes, tree navigation and footer teardown. Cover both scopes and the standard fallback in `tests/usage.test.ts`.
@@ -180,6 +183,7 @@ Focused automated tests use Bun (`bun test tests/subagent-dispatch.test.ts`); Pi
 - In the worker monitor, steer two concurrent same-role workers separately with conversation `s` and Enter; verify Esc cancels, Ask refuses, queued and finished workers reject steering, and eventual results rather than acknowledgements establish action. Cancel a queued worker and one running worker, and verify siblings finish. Check status and per-worker usage, transcript scrolling, finished rows via `/agents`, editor draft and focus preservation, and that Ctrl+B remains untouched.
 - A fixture dispatch with a known profile uses its declared model; the same dispatch with a missing profile fails with the available names. Check environment and merged-settings precedence only in disposable configuration.
 - `/modes` reports `sandbox-exec` or `bwrap`, and the footer's right-aligned mode matches.
+- With a disposable `pi-profiles` setup, check the full right-aligned login name (or no name at narrow widths), `/profiles` inspection and Esc navigation. Confirm a default process in a routed project still says `default` and a missing helper leaves the footer unchanged.
 - The usage extension owns three responsive monochrome theme-dim main rows: home-abbreviated location, statistics and provider/model, then context and right-aligned mode, while preserving other extension statuses. Check full-model context percentage, the single-space valid compaction threshold marker and absence of a raw token pair. Compare Codex and Anthropic reported windows and DeepSeek balance with their sources; test account switches, expiry, narrow widths and silent failures. Confirm idle countdowns do not issue network requests.
 - In ask mode, `touch x` fails with `Operation not permitted`, while `git log` and `rg` still work.
 - In ask mode, `edit` and `write` are absent from the tool list and are blocked if called anyway.

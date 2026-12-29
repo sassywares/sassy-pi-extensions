@@ -46,9 +46,9 @@ function formatCwd(cwd: string): string {
 function fit(text: string, width: number): string { return width > 0 ? truncateToWidth(text, width, "") : ""; }
 function clean(text: string): string { return stripTerminalSequences(text).replace(/[\x00-\x20\x7f]+/g, " ").trim(); }
 function number(n: number): string { return n < 1000 ? String(n) : n < 10000 ? `${(n / 1000).toFixed(1)}k` : n < 1000000 ? `${Math.round(n / 1000)}k` : `${(n / 1000000).toFixed(1)}M`; }
-function aligned(left: string, right: string, width: number): string {
+function aligned(left: string, right: string, width: number, fittedWidth?: number): string {
  right = fit(right, width);
- const rightWidth = visibleWidth(right);
+ const rightWidth = fittedWidth ?? visibleWidth(right);
  const room = Math.max(0, width - rightWidth - (left && right ? 1 : 0));
  left = fit(left, room);
  return left + " ".repeat(Math.max(0, width - visibleWidth(left) - rightWidth)) + right;
@@ -67,7 +67,7 @@ export function pinkshiftRoute(value: unknown, selected: ExtensionContext["model
  return { selected, label: `${label} • ${thinkingLevel}` };
 }
 
-export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: ReadonlyFooterDataProvider, settings: () => unknown, mode: () => string | undefined, onError: () => void, providerUsage: () => ProviderUsage | undefined = () => undefined, route: () => ReturnType<typeof pinkshiftRoute> = () => undefined) {
+export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: ReadonlyFooterDataProvider, settings: () => unknown, mode: () => string | undefined, onError: () => void, providerUsage: () => ProviderUsage | undefined = () => undefined, route: () => ReturnType<typeof pinkshiftRoute> = () => undefined, loginProfile?: string) {
  let failed = false;
  return {
   invalidate() {},
@@ -77,7 +77,13 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
     const manager = ctx.sessionManager;
     const branch = data.getGitBranch();
     const name = manager.getSessionName();
-    const location = clean(`${formatCwd(manager.getCwd())}${branch ? ` (${branch})` : ""}${name ? ` • ${name}` : ""}`);
+    const place = clean(`${formatCwd(manager.getCwd())}${branch ? ` (${branch})` : ""}`);
+    const profileWidth = loginProfile ? visibleWidth(loginProfile) : 0;
+    const profile = loginProfile && profileWidth + 2 <= width ? loginProfile : undefined;
+    const room = profile ? width - profileWidth - 1 : width;
+    // Don't let a clipped title leave its bullet attached to the login name.
+    const title = name && (!profile || room >= visibleWidth(place) + 4) ? ` • ${name}` : "";
+    const location = clean(place + title);
     const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
     for (const entry of manager.getEntries()) {
      const u = entry.type === "message" ? (entry.message as any).usage : (entry as any).usage;
@@ -130,7 +136,8 @@ export function createUsageFooter(ctx: ExtensionContext, theme: Theme, data: Rea
     for (const candidate of candidates()) {
      if (visibleWidth(candidate) <= available) { usageText = candidate; break; }
     }
-    const rows = [fit(location, width), aligned(stats, clean(model), width), aligned(usageText, modeText, width)].map(row => theme.fg("dim", row));
+    const first = profile ? aligned(location, profile, width, profileWidth) : fit(location, width);
+    const rows = [first, aligned(stats, clean(model), width), aligned(usageText, modeText, width)].map(row => theme.fg("dim", row));
     const statuses = [...data.getExtensionStatuses().entries()].filter(([key]) => key !== "modes").sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => clean(value)).join(" ");
     if (statuses) rows.push(fit(statuses, width));
     return rows;

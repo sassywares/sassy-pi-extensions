@@ -16,6 +16,7 @@ The package is `@sassywares/pi-extensions`; the repo is `sassy-pi-extensions`. I
   - [Handoff](#handoff)
   - [Subagent](#subagent)
   - [Modes](#modes)
+  - [Usage](#usage)
 - [Configuration](#configuration)
 - [Security](#security)
 - [Provenance](#provenance)
@@ -81,6 +82,7 @@ pi -e ./sassy-pi-extensions
 | **`handoff`** | `/handoff <goal>` | Summarizes the session into a continuation prompt and opens a fresh session with it in the editor for you to submit. |
 | **`subagent`** | `subagent` tool, `/agents`, `/background [id]`, Ctrl+Shift+B | Runs single, parallel, or chained tasks in isolated pi processes and returns compact results. |
 | **`modes`** | `alt+m`, `/ask`, `/work`, `/modes`, `--ask` | Ask mode removes the write tools and runs bash under an OS-level read-only sandbox. Work mode is pi as usual. |
+| **`usage`** | TUI footer, `/profiles` | Shows session and provider usage. With `pi-profiles`, shows the active login profile and lets you inspect stored providers. |
 
 ### Auto-title
 
@@ -164,7 +166,17 @@ Writes do not fail quietly and they are not matched by pattern. `rm`, `sed -i`, 
 
 A backend is only trusted after it proves both halves of the contract: reads inside the working directory must succeed **and** a probe write there must fail. A backend that is installed but cannot enforce (for example bubblewrap on a distribution that blocks unprivileged user namespaces) is discarded, and ask mode continues without bash rather than falling back to a command allowlist. The working directory always wins over the temp allowance: if the project itself lives under the temp directory, temp writes are denied too and `/modes` reports `temp dir is read-only`.
 
-`/modes` shows the sandbox verdict. The shared usage footer shows location, session statistics and model, then context pressure and the current mode. The location abbreviates the home directory and its descendants with `~`, matching Pi's native footer. Its three main rows use the theme's monochrome `dim` style for readability. Context pressure shows usage as a percentage of the full model context window, without a raw token pair; a single-space gap marks the effective enabled auto-compaction threshold (including model overrides and the default reserve) when valid and space permits. Unknown usage is shown as `ctx ?`. The bar drops out on narrow terminals, and other extension statuses remain visible. When available, the row also shows the shortest provider allowance window (weekly if that is all that is reported), or a DeepSeek balance. Reset countdowns show time remaining: rounded-up minutes below one hour, whole hours from one hour to under 24 hours, and whole days from 24 hours. The countdown disappears before bars shrink as space narrows. If rendering fails, Pi's native footer is restored and the mode remains in its status line.
+`/modes` shows the sandbox verdict. The [usage footer](#usage) displays the current mode.
+
+- `--ask` starts a session in ask mode; the mode persists across resume.
+- Switching mid-session applies immediately: the toolset is swapped and bash starts or stops being sandboxed. When ask mode is switched off, the model is told once that work mode is active, so it stops repeating an earlier claim that it was in ask mode. Only the newest mode notice is kept in context, and the ask prompt is refreshed on every turn, so a long session does not accumulate stale instructions.
+- `shift+tab` is not used, because pi binds it to the thinking level. To match an editor that uses it for modes, bind `app.thinking.cycle` to something else in `~/.pi/agent/keybindings.json` and add a shortcut there.
+- Ask mode is a guardrail for local changes, not a jail. Network access stays open, so a command can still change remote state if it holds a credential. Use pi's containerized setup when the boundary has to hold against a hostile model.
+- **Windows is unsupported by design.** Ask mode needs an OS-level read-only sandbox that Windows does not offer cheaply, so the extension registers nothing there. `/ask` and `/work` do not exist, and every tool behaves as before.
+
+### Usage
+
+The shared usage footer shows location, session statistics and model, then context pressure and the current mode. The location abbreviates the home directory and its descendants with `~`, matching Pi's native footer. Its three main rows use the theme's monochrome `dim` style for readability. Context pressure shows usage as a percentage of the full model context window, without a raw token pair; a single-space gap marks the effective enabled auto-compaction threshold (including model overrides and the default reserve) when valid and space permits. Unknown usage is shown as `ctx ?`. The bar drops out on narrow terminals, and other extension statuses remain visible. When available, the row also shows the shortest provider allowance window (weekly if that is all that is reported), or a DeepSeek balance. Reset countdowns show time remaining: rounded-up minutes below one hour, whole hours from one hour to under 24 hours, and whole days from 24 hours. The countdown disappears before bars shrink as space narrows. If rendering fails, Pi's native footer is restored and the mode remains in its status line.
 
 **Optional Pinkshift labels.** With a compatible Pinkshift router, Usage replaces the model label on the second row with, for example, `pinkshift (openai-codex/gpt-6.3-astra) • high` for general routing or `pinkshift/deepseek (deepseek-flash) • medium` for a provider-scoped route. This does not change the selected model, account, or allowance requests.
 
@@ -174,11 +186,11 @@ Other extensions can synchronously request context data with `pi.events.emit("us
 
 Allowance acquisition runs only while the live TUI footer is active. Credentials are re-resolved on activity and model changes; account-scoped data is cleared while identity is checked. Codex and Anthropic response headers are used when available, but ambiguous passive responses are omitted; WebSocket responses may not expose headers. For Codex OAuth on the official endpoint, a background GET to ChatGPT usage provides a fallback when live windows are unavailable. DeepSeek uses a background GET to its official balance endpoint on activation and activity. Anthropic has no active fallback; unsupported providers and multiple DeepSeek currencies are silently omitted. Requests are deduplicated, time-limited and cooled down; a valid `Retry-After` on HTTP 429 can extend the cooldown. There is no idle network polling: countdowns update locally. Cached data is scoped to the active account and expires after five minutes.
 
-- `--ask` starts a session in ask mode; the mode persists across resume.
-- Switching mid-session applies immediately: the toolset is swapped and bash starts or stops being sandboxed. When ask mode is switched off, the model is told once that work mode is active, so it stops repeating an earlier claim that it was in ask mode. Only the newest mode notice is kept in context, and the ask prompt is refreshed on every turn, so a long session does not accumulate stale instructions.
-- `shift+tab` is not used, because pi binds it to the thinking level. To match an editor that uses it for modes, bind `app.thinking.cycle` to something else in `~/.pi/agent/keybindings.json` and add a shortcut there.
-- Ask mode is a guardrail for local changes, not a jail. Network access stays open, so a command can still change remote state if it holds a credential. Use pi's containerized setup when the boundary has to hold against a hostile model.
-- **Windows is unsupported by design.** Ask mode needs an OS-level read-only sandbox that Windows does not offer cheaply, so the extension registers nothing there. `/ask` and `/work` do not exist, and every tool behaves as before.
+**Optional Pi login profiles.** With the executable `~/.pi/profiles-bin/pi-profiles` installed, row one shows the active login name at the right edge. Pi's running agent directory determines the name: `~/.pi/agent` is `default`, `~/.pi/profiles/NAME` is `NAME`, and external directories show `custom directory` (distinct from a profile named `custom`). Usage compares directory identities at startup, so parent aliases and alternate case on case-insensitive filesystems refer to the same login. The name is omitted rather than shortened when space runs out. Changing projects or selecting a subagent model profile does not change this login.
+
+In the TUI, `/profiles` lists registered profiles and identifies the active one. Use Up/Down and Enter to inspect a profile, then Esc to go back or close. Each stored provider shows its authentication method first (OAuth, API key or unknown). Long entries wrap; use Up/Down to scroll through the lines. No stored providers is distinct from an unavailable store. These are saved entries, not a login or expiry check. External directories are not inspected. A nested or unregistered directory under `~/.pi/profiles` is not an external override: the helper rejects it and the command reports status unavailable. The panel cannot switch profiles.
+
+If several agent directories share a symlinked `settings.json`, use a home-relative (`~/…`) or absolute path for a local package. Pi resolves relative package paths from each **agent directory**, not the symlink target.
 
 ## Configuration
 
@@ -188,6 +200,7 @@ Allowance acquisition runs only while the live TUI footer is active. Credentials
 | `EXA_API_KEY` | unset | Use the direct Exa API instead of the public Exa MCP endpoint. |
 | `PI_MODES_BASH` | `auto` | Set to `off` to skip backend detection. Ask mode then runs without bash. |
 | `PI_MODES_ASK_TOOLS` | unset | Comma-separated extra tool names to allow in ask mode. |
+| `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi’s agent directory (`--agent-dir` takes precedence). Usage reads Pi’s effective directory for the login name and pins it for `/profiles`. |
 | `PI_SASSY_PROFILE` | unset | Profile selection for definitions with `profiles:`. Below the `profile` parameter and above the `sassy.profile` setting. |
 | `PI_SUBAGENT_CONCURRENCY` | `3` | Maximum concurrent subagent processes shared across the session; excess tasks queue. |
 | `PI_SUBAGENT_IDLE_TIMEOUT_MS` | `120000` | Kill a subagent after this many milliseconds with no stdout/stderr events while no tool is executing (a running tool pauses it). Set to `0` to disable. |
@@ -208,6 +221,7 @@ Extensions run inside the pi process with the same OS permissions as pi. Review 
 - A participating Pinkshift router supplies its own absolute extension path via the trusted Pi event bus. The host explicitly loads that file in the worker, even for a temporary parent `-e` load. It does not forward arbitrary parent extensions. Only load trusted extensions and run trusted agents; the child environment and temporary budget pool are not a sandbox.
 - `modes` ask mode denies main-chat local filesystem writes through the OS sandbox described above. Previously started subagents remain unrestricted and can still write; queued launches are paused. It does not restrict network access, so a sandboxed command can still change remote state if it can authenticate. Work mode has no restrictions.
 - Usage requests use the active provider credential only against its fixed official endpoint, reject redirects, and keep credentials and cached data in memory only. Codex GET is skipped when an HTTP(S) or ALL proxy environment variable is set. Usage failures never block the session.
+- Only an explicit `/profiles` runs `~/.pi/profiles-bin/pi-profiles status --json`, without a shell. Trust that installation before using the command. The helper inspects local stores; Usage displays only validated profile names, provider IDs and authentication methods. It never prints raw helper output or errors. The login label needs no credential read or subprocess.
 - No credentials are stored by this package. `EXA_API_KEY` is read from the environment at call time.
 
 ## Provenance
@@ -230,6 +244,7 @@ sassy-pi-extensions/
 │   │   ├── provider.ts
 │   │   ├── context.ts
 │   │   ├── footer.ts
+│   │   ├── profiles.ts
 │   │   └── index.ts
 │   └── subagent/
 │       ├── agent-ui.ts
@@ -279,6 +294,7 @@ pi -e ~/Documents/Workspace/Sassywares/sassy-pi-extensions
 
 Manual checks after a change:
 
+- With a disposable `pi-profiles` setup, check the full right-aligned login name (or no name at narrow widths), `/profiles` inspection and Esc navigation. Confirm a default process in a routed project still says `default` and a missing helper leaves the footer unchanged.
 - Compare Codex and Anthropic reported windows and reset countdowns, including weekly-only and narrow widths; compare DeepSeek balance and currency. Switch accounts and providers during refresh, and check failed or expired data disappears without warnings or idle requests.
 
 - `web_search` with and without `EXA_API_KEY`.

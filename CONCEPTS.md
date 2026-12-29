@@ -88,6 +88,10 @@ For bundled Sassy roles, a shared file under `/tmp/sassywares/grounding/`, writt
 
 `handoff` and `subagent` are modified versions of pi's MIT-licensed examples and documentation. `NOTICE` records the attribution; `LICENSE` covers this repository.
 
+## Pi login profile
+
+The login directory of the running Pi process, shown on the first footer row with `pi-profiles`. Unlike a subagent model profile, it identifies a credential store, not a model choice. `/profiles` inspects stored provider metadata without checking credentials or changing the active login.
+
 ## Context pressure
 
 The current context tokens as a percentage of the full context window. A single-space gap on the footer bar marks the effective enabled auto-compaction threshold when valid and space permits. It is not provider allowance or cumulative session usage.

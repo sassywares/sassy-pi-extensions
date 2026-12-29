@@ -1,10 +1,17 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { homedir } from "node:os";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createUsageAcquisition, type UsageAccount } from "./acquisition.ts";
 import { contextUsage } from "./context.ts";
 import { allowanceData, createUsageFooter, pinkshiftRoute } from "./footer.ts";
+import { loginProfiles } from "./profiles.ts";
 import { parseAnthropicHeaders, parseCodexHeaders } from "./provider.ts";
 
 export default function usageExtension(pi: ExtensionAPI): void {
+ const profiles = loginProfiles(homedir(), getAgentDir());
+ pi.registerCommand("profiles", {
+  description: "Inspect Pi login profiles and stored providers",
+  handler: (_args, ctx) => profiles.show(ctx),
+ });
  let current: ExtensionContext | undefined;
  let redraw: (() => void) | undefined;
  let mode: string | undefined;
@@ -115,7 +122,7 @@ export default function usageExtension(pi: ExtensionAPI): void {
      const sorted = value?.kind === "windows" ? value.windows.sort((a, b) => a.minutes - b.minutes) : [];
      const map = (w: typeof sorted[number]) => ({ label: w.minutes % 1440 === 0 ? `${w.minutes / 1440}d` : w.minutes % 60 === 0 ? `${w.minutes / 60}h` : `${w.minutes}m`, percent: w.usedPercent, resetAt: w.resetAt });
      if (sorted.length) return sorted[0].minutes >= 10080 ? { weekly: map(sorted[0]) } : { shortTerm: map(sorted[0]) };
-    }, () => route), dispose() { unsubscribe(); stop(); } };
+    }, () => route, profiles.footerLabel()), dispose() { unsubscribe(); stop(); } };
    });
   } catch { stop(); ctx.ui.setFooter(undefined); }
  });
