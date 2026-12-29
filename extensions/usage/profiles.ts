@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -23,12 +23,49 @@ function sameDirectory(a: string, b: string): boolean {
  } catch { return false; }
 }
 
-function managedName(home: string, dir: string): string | null {
+function installation(home: string) {
+ if (!isAbsolute(home)) return;
+ const override = process.env.PI_PROFILES_STATE_DIR;
+ if (override && (override.includes(":") || override.split("/").includes("..") ||
+     (!isAbsolute(override) && !override.startsWith("~/")))) return;
+ const standard = join(home, ".sassywares/pi-profiles");
+ const root = override?.startsWith("~/") ? join(home, override.slice(2)) : override || standard;
+ const helper = join(root, "bin/pi-profiles");
+ const profiles = join(root, "profiles");
+ const legacy = join(home, ".pi/profiles");
+ const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+ try {
+  if (!override && !entry(root)) {
+   return { helper: join(home, ".pi/profiles-bin/pi-profiles"), profiles: legacy };
+  }
+  // Installing the new bin does not migrate the store. Rollback leaves it installed too.
+  if (!override || resolve(root).toLowerCase() === standard.toLowerCase()) {
+   const config = entry(join(home, ".pi/profiles.json"));
+   if (config) {
+    if (override || !config.isFile() || entry(join(root, "config.json")) || entry(profiles) ||
+        entry(legacy)?.isSymbolicLink()) return;
+    return { helper, profiles: legacy };
+   }
+  }
+ } catch { return; }
+ return { helper, profiles, override: override ? root : undefined };
+}
+
+function executable(helper: string): boolean {
+ try {
+  if (!statSync(helper).isFile()) return false;
+  accessSync(helper, constants.X_OK);
+  return true;
+ } catch { return false; }
+}
+
+function managedName(home: string, dir: string, root: string): string | null {
  if (sameDirectory(dir, join(home, ".pi/agent"))) return "default";
- const root = join(home, ".pi/profiles");
  const name = basename(dir).toLowerCase();
- if (name !== "default" && validName(name) && sameDirectory(dirname(dir), root) && sameDirectory(dir, join(root, name))) return name;
- return null;
+ if (name === "default" || !validName(name)) return null;
+ const parent = dirname(dir);
+ if (!sameDirectory(parent, root) && !sameDirectory(parent, join(home, ".pi/profiles"))) return null;
+ return sameDirectory(dir, join(root, name)) ? name : null;
 }
 
 function parseStatus(stdout: string, active: string | null): Profile[] {
@@ -137,15 +174,11 @@ async function inspect(ctx: ExtensionCommandContext, profiles: Profile[], active
 
 export function loginProfiles(home: string, agentDir: string) {
  const dir = resolve(agentDir);
- const active = managedName(home, dir);
- const helper = join(home, ".pi/profiles-bin/pi-profiles");
+ const install = installation(home);
+ const active = install ? managedName(home, dir, install.profiles) : null;
  return {
   footerLabel() {
-   try {
-    if (!isAbsolute(helper) || !statSync(helper).isFile()) return;
-    accessSync(helper, constants.X_OK);
-    return active ?? externalLabel;
-   } catch { return; }
+   if (install && executable(install.helper)) return active ?? externalLabel;
   },
   async show(ctx: ExtensionCommandContext) {
    if (ctx.mode !== "tui") {
@@ -154,14 +187,17 @@ export function loginProfiles(home: string, agentDir: string) {
    }
    let profiles: Profile[];
    try {
-    if (!isAbsolute(helper)) throw Error();
-    const { stdout } = await run(helper, ["status", "--json"], {
+    if (!install || !executable(install.helper)) throw Error();
+    const { stdout } = await run(install.helper, ["status", "--json"], {
      cwd: home, timeout: 3000, killSignal: "SIGKILL", maxBuffer: 256 * 1024,
-     env: { HOME: home, PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", PI_CODING_AGENT_DIR: dir },
+     env: {
+      HOME: home, PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", PI_CODING_AGENT_DIR: dir,
+      ...(install.override && { PI_PROFILES_STATE_DIR: install.override }),
+     },
     });
     profiles = parseStatus(stdout, active);
    } catch {
-    ctx.ui.notify("Profile status unavailable. Check ~/.pi/profiles-bin/pi-profiles and its status --json support.", "warning");
+    ctx.ui.notify("Profile status unavailable. Check your pi-profiles installation, PI_PROFILES_STATE_DIR and status --json support.", "warning");
     return;
    }
    await inspect(ctx, profiles, active);

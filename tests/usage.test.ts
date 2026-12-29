@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
@@ -77,15 +77,15 @@ test("the login name fits whole on row one or is omitted, with no change to othe
  const data = { getGitBranch: () => "main", getExtensionStatuses: () => new Map([["other", "ready"]]) } as any;
  const footer = (profile?: string) => createUsageFooter(ctx(), { fg: (_: string, s: string) => s } as any, data,
   () => ({}), () => "work", () => { throw Error("fallback"); }, undefined, undefined, profile);
- const plain = footer(), named = footer("knit");
- expect(named.render(80)[0]).toBe("/work (main) • name".padEnd(76) + "knit");
+ const plain = footer(), named = footer("team");
+ expect(named.render(80)[0]).toBe("/work (main) • name".padEnd(76) + "team");
  for (let width = 1; width <= 80; width++) {
   const rows = named.render(width);
   expect(rows.slice(1)).toEqual(plain.render(width).slice(1));
   expect(visibleWidth(rows[0])).toBeLessThanOrEqual(width);
-  expect(stripTerminalSequences(rows[0])).not.toMatch(/• +knit$/);
+  expect(stripTerminalSequences(rows[0])).not.toMatch(/• +team$/);
   if (width < 6) expect(rows[0]).toBe(plain.render(width)[0]);
-  else expect(stripTerminalSequences(rows[0])).toEndWith(" knit");
+  else expect(stripTerminalSequences(rows[0])).toEndWith(" team");
  }
 });
 
@@ -99,11 +99,12 @@ test("Usage registers a read-only interactive profiles command", async () => {
 
 test("login profile follows the agent directory, not cwd; status is explicit, pinned, and read-only", async () => {
  const home = mkdtempSync(join(tmpdir(), "usage-profiles-"));
+ const previousRoot = process.env.PI_PROFILES_STATE_DIR;
  const helper = join(home, ".pi/profiles-bin/pi-profiles");
  const notes: string[] = [];
  let panel: any, closed = false;
  const terminal = { rows: 16 };
- const context = { mode: "tui", cwd: join(home, "external/knit"), ui: {
+ const context = { mode: "tui", cwd: join(home, "external/team"), ui: {
   notify: (s: string) => notes.push(s),
   custom: (factory: Function) => {
    panel = factory({ terminal, requestRender() {} },
@@ -113,7 +114,7 @@ test("login profile follows the agent directory, not cwd; status is explicit, pi
  } } as any;
  const profiles = [
   { name: "default", providers: [{ id: "openai-codex", type: "oauth", token: "secret" }, { id: "deepseek", type: "api_key" }] },
-  { name: "knit", providers: [{ id: "openai-codex", type: "oauth" }] },
+  { name: "team", providers: [{ id: "openai-codex", type: "oauth" }] },
   { name: "custom", providers: [{ id: "other", type: "unknown" }, { id: "x".repeat(64), type: "api_key" }, { id: "y".repeat(64), type: "oauth" }] },
   { name: "empty", providers: [] },
   { name: "work-2", providers: null },
@@ -121,40 +122,41 @@ test("login profile follows the agent directory, not cwd; status is explicit, pi
  const install = (dir: string, output: unknown) => {
   writeFileSync(helper, `#!/bin/sh
 [ "$#" = 2 ] && [ "$1" = status ] && [ "$2" = --json ] || exit 1
-[ "$PI_CODING_AGENT_DIR" = "$HOME/${dir}" ] || exit 1
+[ "$PI_CODING_AGENT_DIR" = "$HOME/${dir}" ] && [ -z "$PI_PROFILES_STATE_DIR" ] || exit 1
 printf '%s' '${JSON.stringify(output)}'
 `, { mode: 0o700 });
  };
  const render = (): string => panel.render(80).join("\n");
  const key = (name: string) => panel.handleInput(name);
  try {
+  process.env.PI_PROFILES_STATE_DIR = "";
   const main = loginProfiles(home, join(home, ".pi/agent"));
   expect(main.footerLabel()).toBeUndefined();
   await main.show(context);
   expect(notes.pop()).toContain("Profile status unavailable");
   mkdirSync(join(home, ".pi/profiles-bin"), { recursive: true });
-  for (const dir of [".pi/agent", ".pi/profiles/custom", ".pi/profiles/knit", "external/knit"]) {
+  for (const dir of [".pi/agent", ".pi/profiles/custom", ".pi/profiles/team", "external/team"]) {
    mkdirSync(join(home, dir), { recursive: true });
   }
   symlinkSync(join(home, ".pi"), join(home, "alias"));
   const paths: [string, string | null][] = [
-   [".pi/agent", "default"], ["alias/agent", "default"], ["external/knit", null],
-   [".pi/profiles/custom", "custom"], ["alias/profiles/knit", "knit"], [".pi/profiles/knit", "knit"],
+   [".pi/agent", "default"], ["alias/agent", "default"], ["external/team", null],
+   [".pi/profiles/custom", "custom"], ["alias/profiles/team", "team"], [".pi/profiles/team", "team"],
   ];
-  if (existsSync(join(home, ".PI/PROFILES/KNIT"))) paths.unshift([".PI/PROFILES/KNIT", "knit"], [".PI/AGENT", "default"]);
+  if (existsSync(join(home, ".PI/PROFILES/TEAM"))) paths.unshift([".PI/PROFILES/TEAM", "team"], [".PI/AGENT", "default"]);
   else {
-   install(".pi/profiles/KNIT", {});
-   expect(loginProfiles(home, join(home, ".pi/profiles/KNIT")).footerLabel()).toBe("custom directory");
+   install(".pi/profiles/TEAM", {});
+   expect(loginProfiles(home, join(home, ".pi/profiles/TEAM")).footerLabel()).toBe("custom directory");
   }
-  install(".pi/profiles/knit", { current: "knit", profiles: profiles.slice(0, 2) });
-  await loginProfiles(home, join(home, ".pi/profiles/knit")).show(context);
+  install(".pi/profiles/team", { current: "team", profiles: profiles.slice(0, 2) });
+  await loginProfiles(home, join(home, ".pi/profiles/team")).show(context);
   const first = panel.render(44);
   expect(first.join("\n")).toContain([
    "default",
    "  ✓ openai-codex    OAuth",
    "  ✓ deepseek        API key",
    "",
-   "knit".padEnd(38) + "active",
+   "team".padEnd(38) + "active",
    "  ✓ openai-codex    OAuth",
   ].join("\n"));
   expect(first[0]).toStartWith("Pi profiles");
@@ -195,7 +197,7 @@ printf '%s' '${JSON.stringify(output)}'
   expect(lines).toContain("API key");
   expect(lines).toContain("OAuth");
   expect(lines.join("").replaceAll(" ", "")).toContain(
-   "default✓openai-codexOAuth✓deepseekAPIkeyknitactive✓openai-codexOAuthcustom✓otherunknown✓" +
+   "default✓openai-codexOAuth✓deepseekAPIkeyteamactive✓openai-codexOAuthcustom✓otherunknown✓" +
    "x".repeat(64) + "APIkey✓" + "y".repeat(64) + "OAuthemptyNostoredproviderswork-2Storedprovidersunavailable");
   const bottom = panel.render(9);
   key("up");
@@ -207,15 +209,15 @@ printf '%s' '${JSON.stringify(output)}'
   expect(closed).toBe(true);
 
   panel = undefined;
-  install("external/knit", { current: "custom", profiles });
-  await loginProfiles(home, join(home, "external/knit")).show(context);
+  install("external/team", { current: "custom", profiles });
+  await loginProfiles(home, join(home, "external/team")).show(context);
   expect(notes.pop()).toContain("Profile status unavailable");
   writeFileSync(helper, "#!/bin/sh\necho 'unknown profile directory' >&2\nexit 1\n");
-  await loginProfiles(home, join(home, ".pi/profiles/knit/nested")).show(context);
+  await loginProfiles(home, join(home, ".pi/profiles/team/nested")).show(context);
   expect(notes.pop()).toContain("Profile status unavailable");
   expect(panel).toBeUndefined();
   const invalid = (providers: unknown) => ({ current: "default", profiles: [{ name: "default", providers }] });
-  for (const output of [{ current: "knit", profiles }, invalid([{ id: "bad\x1b[0m", type: "oauth" }]), invalid([{ id: "provider", type: "secret" }]), invalid({}), "secret"]) {
+  for (const output of [{ current: "team", profiles }, invalid([{ id: "bad\x1b[0m", type: "oauth" }]), invalid([{ id: "provider", type: "secret" }]), invalid({}), "secret"]) {
    install(".pi/agent", output);
    await main.show(context);
   }
@@ -225,6 +227,118 @@ printf '%s' '${JSON.stringify(output)}'
   expect(notes).toHaveLength(6);
   expect(notes.join(" ")).not.toContain("secret");
  } finally {
+  if (previousRoot === undefined) delete process.env.PI_PROFILES_STATE_DIR; else process.env.PI_PROFILES_STATE_DIR = previousRoot;
+  rmSync(home, { recursive: true, force: true });
+ }
+});
+
+test("login profiles use one installation for the helper and named directories", async () => {
+ const home = mkdtempSync(join(tmpdir(), "usage-install-"));
+ const previousRoot = process.env.PI_PROFILES_STATE_DIR;
+ const previousSentinel = process.env.PI_USAGE_TEST_SENTINEL;
+ const standard = join(home, ".sassywares/pi-profiles");
+ const custom = join(home, "other state");
+ const legacy = join(home, ".pi/profiles");
+ const notes: string[] = [];
+ let panels = 0;
+ const context = { mode: "tui", ui: { notify: (s: string) => notes.push(s), custom: () => { panels++; } } } as any;
+ const install = (root: string) => {
+  mkdirSync(join(root, "profiles/team"), { recursive: true });
+  mkdirSync(join(root, "bin"));
+  writeFileSync(join(root, "bin/pi-profiles"), `#!/bin/sh
+[ "$1" = status ] && [ "$2" = --json ] || exit 1
+[ "$PI_PROFILES_STATE_DIR" = "${root === standard ? "" : root}" ] || exit 1
+IFS= read -r expected < "$HOME/expected"
+[ "$PI_CODING_AGENT_DIR" = "$expected" ] || exit 1
+[ -z "$PI_USAGE_TEST_SENTINEL" ] || exit 1
+printf '%s' '{"current":"team","profiles":[{"name":"default","providers":[]},{"name":"team","providers":[]}]}'
+`, { mode: 0o700 });
+ };
+ const check = async (dir: string) => {
+  const before = panels;
+  writeFileSync(join(home, "expected"), dir + "\n");
+  const login = loginProfiles(home, dir);
+  expect(login.footerLabel()).toBe("team");
+  await login.show(context);
+  expect(notes).toEqual([]);
+  expect(panels).toBe(before + 1);
+ };
+ const unavailable = async () => {
+  const before = panels;
+  const login = loginProfiles(home, join(home, ".pi/agent"));
+  expect(login.footerLabel()).toBeUndefined();
+  await login.show(context);
+  expect(notes.pop()).toContain("Profile status unavailable");
+  expect(panels).toBe(before);
+ };
+ try {
+  delete process.env.PI_PROFILES_STATE_DIR;
+  process.env.PI_USAGE_TEST_SENTINEL = "do-not-forward";
+  install(standard);
+  await check(join(standard, "profiles/team"));
+  expect(loginProfiles(home, join(home, ".pi/agent")).footerLabel()).toBe("default");
+  mkdirSync(join(home, ".pi/profiles-bin"), { recursive: true });
+  writeFileSync(join(home, ".pi/profiles-bin/pi-profiles"), '#!/bin/sh\ntouch "$HOME/wrong-helper"\n', { mode: 0o700 });
+  const legacyConfig = join(home, ".pi/profiles.json");
+  const config = join(standard, "config.json");
+  const profiles = join(standard, "profiles");
+  // A new bin with unmigrated data, then a migration and completed rollback.
+  renameSync(profiles, legacy);
+  writeFileSync(legacyConfig, '{"profiles":{"team":{"directories":["~/project"]}}}');
+  await check(join(legacy, "team"));
+  process.env.PI_PROFILES_STATE_DIR = standard;
+  await unavailable();
+  delete process.env.PI_PROFILES_STATE_DIR;
+  writeFileSync(config, "{}");
+  await unavailable();
+  rmSync(config);
+  for (let i = 0; i < 2; i++) {
+   renameSync(legacy, profiles);
+   renameSync(legacyConfig, config);
+   symlinkSync(profiles, legacy);
+   await check(join(legacy, "team"));
+   await check(join(profiles, "team"));
+   if (i === 0) {
+    rmSync(legacy);
+    renameSync(profiles, legacy);
+    renameSync(config, legacyConfig);
+    await check(join(legacy, "team"));
+    expect(loginProfiles(home, join(profiles, "team")).footerLabel()).toBe("custom directory");
+   }
+  }
+  rmSync(legacy);
+  mkdirSync(legacy);
+  symlinkSync(join(standard, "profiles/team"), join(legacy, "team"));
+  await check(join(legacy, "team"));
+  rmSync(join(legacy, "team"));
+  mkdirSync(join(legacy, "team"));
+  expect(loginProfiles(home, join(legacy, "team")).footerLabel()).toBe("custom directory");
+
+  process.env.PI_PROFILES_STATE_DIR = custom;
+  await unavailable();
+  install(custom);
+  expect(loginProfiles(home, join(standard, "profiles/team")).footerLabel()).toBe("custom directory");
+  expect(loginProfiles(home, join(legacy, "team")).footerLabel()).toBe("custom directory");
+  await check(join(custom, "profiles/team"));
+  process.env.PI_PROFILES_STATE_DIR = "~/other state";
+  await check(join(custom, "profiles/team"));
+  const colon = join(home, "bad:state");
+  symlinkSync(custom, colon);
+  for (const invalid of ["other state", "./other state", "~someone/state", colon, "~/bad:state",
+                         custom + "/../other state", "~/other state/../other state"]) {
+   process.env.PI_PROFILES_STATE_DIR = invalid;
+   await unavailable();
+  }
+  process.env.PI_PROFILES_STATE_DIR = "";
+  await check(join(standard, "profiles/team"));
+  rmSync(join(standard, "bin/pi-profiles"));
+  await unavailable();
+  writeFileSync(join(standard, "bin/pi-profiles"), "#!/bin/sh\nexit 1\n", { mode: 0o600 });
+  await unavailable();
+  expect(existsSync(join(home, "wrong-helper"))).toBe(false);
+ } finally {
+  if (previousSentinel === undefined) delete process.env.PI_USAGE_TEST_SENTINEL; else process.env.PI_USAGE_TEST_SENTINEL = previousSentinel;
+  if (previousRoot === undefined) delete process.env.PI_PROFILES_STATE_DIR; else process.env.PI_PROFILES_STATE_DIR = previousRoot;
   rmSync(home, { recursive: true, force: true });
  }
 });
