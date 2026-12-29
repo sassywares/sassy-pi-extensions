@@ -3,12 +3,13 @@ import { accessSync, constants, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 const run = promisify(execFile);
 const externalLabel = "custom directory";
 const methods = { oauth: "OAuth", api_key: "API key", unknown: "unknown" };
-type Profile = { name: string; providers: string[] | null };
+type Provider = { id: string; method: string };
+type Profile = { name: string; providers: Provider[] | null };
 
 function validName(name: unknown): name is string {
  return typeof name === "string" && /^[a-z0-9][a-z0-9_-]{0,254}$/.test(name);
@@ -44,12 +45,12 @@ function parseStatus(stdout: string, active: string | null): Profile[] {
   }
   if (!Array.isArray(row.providers)) throw Error();
   const ids = new Set<string>();
-  const providers: string[] = [];
+  const providers: Provider[] = [];
   for (const provider of row.providers) {
    const { id, type } = provider;
    if (!validName(id) || id.length > 64 || ids.has(id) || typeof type !== "string" || !Object.hasOwn(methods, type)) throw Error();
    ids.add(id);
-   providers.push(`${methods[type as keyof typeof methods]}  ${id}  stored`);
+   providers.push({ id, method: methods[type as keyof typeof methods] });
   }
   profiles.push({ name: row.name, providers });
  }
@@ -57,52 +58,77 @@ function parseStatus(stdout: string, active: string | null): Profile[] {
  return profiles;
 }
 
+function apart(left: string, right: string, width: number) {
+ const space = width - visibleWidth(left) - visibleWidth(right);
+ return space > 0 ? left + " ".repeat(space) + right : undefined;
+}
+
+function overview(profiles: Profile[], active: string | null, width: number) {
+ const rows: string[] = [];
+ const wrap = (text: string) => wrapTextWithAnsi(text, width);
+ const legend = "Stored, not verified";
+ const title = apart("Pi profiles", legend, width);
+ if (!title) rows.push(...wrap(legend));
+ const heading = (name: string) => {
+  if (rows.length) rows.push("");
+  const current = name === (active ?? externalLabel);
+  const line = current ? apart(name, "active", width) : undefined;
+  rows.push(...wrap(line ?? name));
+  if (current && !line) rows.push(...wrap("active".padStart(width)));
+ };
+ if (active === null) {
+  heading(externalLabel);
+  rows.push(...wrap("  Store not inspected"));
+ }
+ const longest = Math.max(0, ...profiles.flatMap(p => p.providers?.map(({ id }) => id.length) ?? []));
+ const prefix = width > 4 ? "  ✓ " : "✓ ";
+ const indent = visibleWidth(prefix);
+ const column = Math.min(longest + 4, width - indent - Math.max(...Object.values(methods).map(visibleWidth)));
+ for (const { name, providers } of profiles) {
+  heading(name);
+  if (!providers?.length) rows.push(...wrap(providers ? "  No stored providers" : "  Stored providers unavailable"));
+  for (const { id, method } of providers ?? []) {
+   if (id.length < column) {
+    rows.push(prefix + id.padEnd(column) + method);
+    continue;
+   }
+   if (width <= indent) rows.push("✓", ...wrap(id));
+   else wrapTextWithAnsi(id, width - indent).forEach((part, i) => rows.push((i ? " ".repeat(indent) : prefix) + part));
+   rows.push(...wrap(method.padStart(Math.min(width, method.length + indent))));
+  }
+ }
+ return { title: title ?? "Pi profiles", rows };
+}
+
 async function inspect(ctx: ExtensionCommandContext, profiles: Profile[], active: string | null) {
  await ctx.ui.custom<void>((tui, theme, keys, done) => {
-  let selected = Math.max(0, profiles.findIndex(profile => profile.name === active));
-  let offset: number | undefined;
-  const names = profiles.map(profile => profile.name);
-  let rows = names, columns = 0;
-  const details = () => {
-   const providers = profiles[selected].providers;
-   if (!providers) return ["Stored providers unavailable"];
-   return providers.length ? providers : ["No stored providers"];
-  };
+  let offset = 0, limit = 0, columns = 0;
+  let layout: ReturnType<typeof overview>;
   return {
-   invalidate() {},
+   invalidate() { columns = 0; },
    render(width) {
-    if (offset !== undefined && columns !== width) {
+    if (width < 1) return [];
+    if (columns !== width) {
      columns = width;
-     rows = details().flatMap(row => wrapTextWithAnsi(row, Math.max(1, width)));
-     offset = Math.min(offset, rows.length - 1);
+     layout = overview(profiles, active, width);
     }
-    const detail = offset !== undefined;
-    const index = offset ?? selected;
-    const count = Math.max(1, Math.min(8, tui.terminal.rows - 8));
-    const start = Math.max(0, Math.min(index - Math.floor(count / 2), rows.length - count));
-    const title = detail ? `${names[selected]}  Stored providers (not verified)` :
-     `Pi login profiles  Active: ${active ?? `${externalLabel} (not inspected)`}`;
-    const hint = detail ? "Up/Down scroll, Esc back" : "Up/Down select, Enter inspect, Esc close";
+    const { title, rows } = layout;
+    const count = Math.max(1, tui.terminal.rows - 8);
+    limit = Math.max(0, rows.length - count);
+    offset = Math.min(offset, limit);
+    const gap = rows.length + 2 <= count ? [""] : [];
+    const hint = apart("↑↓ Scroll", "Esc Close", width) ?? "↑↓ Esc";
     return [
-     theme.bold(title),
-     ...rows.slice(start, start + count).map((row, i) => start + i === index ? theme.fg("accent", theme.bold(row)) : row),
-     theme.fg("dim", `${index + 1}/${rows.length}  ${hint}`),
-    ].map(line => truncateToWidth(line, width, "…"));
+     theme.bold(truncateToWidth(title, width, "…")),
+     ...gap, ...rows.slice(offset, offset + count), ...gap,
+     theme.fg("dim", truncateToWidth(hint, width, "…")),
+    ];
    },
    handleInput(data) {
-    const cancel = keys.matches(data, "tui.select.cancel");
-    if (cancel || keys.matches(data, "tui.select.confirm")) {
-     if (cancel && offset === undefined) return done();
-     offset = offset === undefined ? 0 : undefined;
-     rows = offset === undefined ? names : details();
-     columns = 0;
-    } else {
-     const step = keys.matches(data, "tui.select.up") ? -1 : keys.matches(data, "tui.select.down") ? 1 : 0;
-     if (!step) return;
-     const length = rows.length;
-     if (offset !== undefined) offset = (offset + step + length) % length;
-     else selected = (selected + step + length) % length;
-    }
+    if (keys.matches(data, "tui.select.cancel")) return done();
+    const step = keys.matches(data, "tui.select.up") ? -1 : keys.matches(data, "tui.select.down") ? 1 : 0;
+    if (!step) return;
+    offset = Math.max(0, Math.min(limit, offset + step));
     tui.requestRender();
    },
   };

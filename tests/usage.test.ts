@@ -103,7 +103,7 @@ test("login profile follows the agent directory, not cwd; status is explicit, pi
  const notes: string[] = [];
  let panel: any, closed = false;
  const terminal = { rows: 16 };
- const context = { mode: "tui", ui: {
+ const context = { mode: "tui", cwd: join(home, "external/knit"), ui: {
   notify: (s: string) => notes.push(s),
   custom: (factory: Function) => {
    panel = factory({ terminal, requestRender() {} },
@@ -112,9 +112,10 @@ test("login profile follows the agent directory, not cwd; status is explicit, pi
   },
  } } as any;
  const profiles = [
-  { name: "default", providers: [{ id: "openai-codex", type: "oauth", token: "secret" }, { id: "deepseek", type: "api_key" }, { id: "other", type: "unknown" }] },
-  { name: "custom", providers: [{ id: "x".repeat(64), type: "api_key" }, { id: "y".repeat(64), type: "oauth" }] },
-  { name: "knit", providers: [] },
+  { name: "default", providers: [{ id: "openai-codex", type: "oauth", token: "secret" }, { id: "deepseek", type: "api_key" }] },
+  { name: "knit", providers: [{ id: "openai-codex", type: "oauth" }] },
+  { name: "custom", providers: [{ id: "other", type: "unknown" }, { id: "x".repeat(64), type: "api_key" }, { id: "y".repeat(64), type: "oauth" }] },
+  { name: "empty", providers: [] },
   { name: "work-2", providers: null },
  ];
  const install = (dir: string, output: unknown) => {
@@ -124,7 +125,7 @@ test("login profile follows the agent directory, not cwd; status is explicit, pi
 printf '%s' '${JSON.stringify(output)}'
 `, { mode: 0o700 });
  };
- const render = () => panel.render(80).join("\n");
+ const render = (): string => panel.render(80).join("\n");
  const key = (name: string) => panel.handleInput(name);
  try {
   const main = loginProfiles(home, join(home, ".pi/agent"));
@@ -145,6 +146,25 @@ printf '%s' '${JSON.stringify(output)}'
    install(".pi/profiles/KNIT", {});
    expect(loginProfiles(home, join(home, ".pi/profiles/KNIT")).footerLabel()).toBe("custom directory");
   }
+  install(".pi/profiles/knit", { current: "knit", profiles: profiles.slice(0, 2) });
+  await loginProfiles(home, join(home, ".pi/profiles/knit")).show(context);
+  const first = panel.render(44);
+  expect(first.join("\n")).toContain([
+   "default",
+   "  ✓ openai-codex    OAuth",
+   "  ✓ deepseek        API key",
+   "",
+   "knit".padEnd(38) + "active",
+   "  ✓ openai-codex    OAuth",
+  ].join("\n"));
+  expect(first[0]).toStartWith("Pi profiles");
+  expect(first.join("\n")).toMatch(/stored.*not verified/i);
+  expect(first.at(-1)).toBe("↑↓ Scroll".padEnd(35) + "Esc Close");
+  key("confirm");
+  expect(panel.render(44)).toEqual(first);
+  expect(closed).toBe(false);
+
+  terminal.rows = 32;
   for (const [dir, current] of paths) {
    const login = loginProfiles(home, join(home, dir));
    install(dir, { current, profiles });
@@ -152,44 +172,37 @@ printf '%s' '${JSON.stringify(output)}'
    expect(login.footerLabel()).toBe(label);
    await login.show(context);
    expect(notes).toEqual([]);
-   expect(render()).toContain("Active: " + label);
-   expect(render()).toContain("\ndefault\ncustom\nknit\nwork-2\n");
-   expect(render()).not.toContain(home);
-   if (current === null) expect(render()).toContain("not inspected");
-   if (current === "custom") expect(render()).toContain("Active: custom\n");
+   const overview = render();
+   expect(overview.split("\n").filter(line => line.endsWith(" active"))).toEqual([label.padEnd(74) + "active"]);
+   expect(overview).not.toContain(home);
+   if (current === null) expect(overview).toContain("not inspected");
+   expect(overview).toContain("empty\n  No stored providers");
+   expect(overview).toContain("work-2\n  Stored providers unavailable");
+   expect(overview).toMatch(/  ✓ other +unknown/);
+   expect(overview).not.toContain("secret");
   }
-  key("confirm");
-  expect(render()).toContain("No stored providers");
-  key("cancel");
-  key("down");
-  key("confirm");
-  expect(render()).toContain("Stored providers unavailable");
-  key("cancel");
-  key("down");
-  key("confirm");
-  expect(render()).toContain("OAuth  openai-codex  stored");
-  expect(render()).toContain("API key  deepseek  stored");
-  expect(render()).toContain("unknown  other  stored");
-  expect(render()).not.toContain("secret");
-  expect(panel.render(9).every((s: string) => visibleWidth(s) <= 9)).toBe(true);
-  key("cancel");
-  key("down");
-  key("confirm");
+  for (let width = 1; width <= 80; width++) {
+   expect(panel.render(width).every((s: string) => visibleWidth(s) <= width)).toBe(true);
+  }
   terminal.rows = 9;
   const lines: string[] = [];
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 100; i++) {
    const frame = panel.render(9);
-   expect(frame.every((s: string) => visibleWidth(s) <= 9)).toBe(true);
+   expect(frame).toHaveLength(3);
    lines.push(stripTerminalSequences(frame[1]).trim());
    key("down");
   }
   expect(lines).toContain("API key");
   expect(lines).toContain("OAuth");
-  expect(lines.join("").replaceAll(" ", "")).toContain("APIkey" + "x".repeat(64) + "storedOAuth" + "y".repeat(64) + "stored");
-  terminal.rows = 16;
-  expect(panel.render(96).join("\n")).toContain("API key  " + "x".repeat(64) + "  stored");
-  key("cancel");
-  expect(closed).toBe(false);
+  expect(lines.join("").replaceAll(" ", "")).toContain(
+   "default✓openai-codexOAuth✓deepseekAPIkeyknitactive✓openai-codexOAuthcustom✓otherunknown✓" +
+   "x".repeat(64) + "APIkey✓" + "y".repeat(64) + "OAuthemptyNostoredproviderswork-2Storedprovidersunavailable");
+  const bottom = panel.render(9);
+  key("up");
+  expect(panel.render(9)).not.toEqual(bottom);
+  terminal.rows = 32;
+  expect(panel.render(96).join("\n")).toContain("  ✓ " + "x".repeat(64) + "    API key");
+  expect(render()).toContain("default\n");
   key("cancel");
   expect(closed).toBe(true);
 

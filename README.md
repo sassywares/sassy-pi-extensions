@@ -188,7 +188,7 @@ Allowance acquisition runs only while the live TUI footer is active. Credentials
 
 **Optional Pi login profiles.** With the executable `~/.pi/profiles-bin/pi-profiles` installed, row one shows the active login name at the right edge. Pi's running agent directory determines the name: `~/.pi/agent` is `default`, `~/.pi/profiles/NAME` is `NAME`, and external directories show `custom directory` (distinct from a profile named `custom`). Usage compares directory identities at startup, so parent aliases and alternate case on case-insensitive filesystems refer to the same login. The name is omitted rather than shortened when space runs out. Changing projects or selecting a subagent model profile does not change this login.
 
-In the TUI, `/profiles` lists registered profiles and identifies the active one. Use Up/Down and Enter to inspect a profile, then Esc to go back or close. Each stored provider shows its authentication method first (OAuth, API key or unknown). Long entries wrap; use Up/Down to scroll through the lines. No stored providers is distinct from an unavailable store. These are saved entries, not a login or expiry check. External directories are not inspected. A nested or unregistered directory under `~/.pi/profiles` is not an external override: the helper rejects it and the command reports status unavailable. The panel cannot switch profiles.
+In the TUI, `/profiles` shows each registered profile with its stored providers and their authentication methods (OAuth, API key or unknown). The running login is marked `active` on the right. A ✓ means the provider is stored, not that its credentials are valid or unexpired. Empty and unavailable stores are shown separately. Long entries wrap. Use Up/Down to scroll and Esc to close. External directories are not inspected. A nested or unregistered directory under `~/.pi/profiles` is not an external override: the helper rejects it and the command reports status unavailable. The panel cannot switch profiles.
 
 If several agent directories share a symlinked `settings.json`, use a home-relative (`~/…`) or absolute path for a local package. Pi resolves relative package paths from each **agent directory**, not the symlink target.
 
@@ -294,7 +294,7 @@ pi -e ~/Documents/Workspace/Sassywares/sassy-pi-extensions
 
 Manual checks after a change:
 
-- With a disposable `pi-profiles` setup, check the full right-aligned login name (or no name at narrow widths), `/profiles` inspection and Esc navigation. Confirm a default process in a routed project still says `default` and a missing helper leaves the footer unchanged.
+- With a disposable `pi-profiles` setup, check the full right-aligned login name (or no name at narrow widths), all stored providers and methods grouped under their profiles on opening `/profiles`, scrolling in a short terminal and Esc to close. Confirm a default process in a routed project still says `default` and a missing helper leaves the footer unchanged.
 - Compare Codex and Anthropic reported windows and reset countdowns, including weekly-only and narrow widths; compare DeepSeek balance and currency. Switch accounts and providers during refresh, and check failed or expired data disappears without warnings or idle requests.
 
 - `web_search` with and without `EXA_API_KEY`.
